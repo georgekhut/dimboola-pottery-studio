@@ -2542,7 +2542,7 @@ function aciPostcode(raw) {
   return { pc: '', flag: t ? 'no 4-digit postcode in answer' : 'no postcode' };
 }
 
-// Australian numbers → +61XXXXXXXXX (the same form Acuity and the CRM use).
+// Australian numbers → +61XXXXXXXXX (the same form Acuity uses).
 // Overseas or unrecognised numbers are left exactly as typed.
 function aciPhone(raw) {
   const t = String(raw == null ? '' : raw).replace(/^'+/, '').trim();
@@ -2568,7 +2568,7 @@ function aciTitle(n) {
     return w;
   }).join('').replace(/\bO'([a-z])/g, (m, c) => "O'" + c.toUpperCase());
 }
-// Only the first email address is imported (the CRM does the same).
+// Only the first email address is imported (one address per client).
 function aciFirstEmail(raw) {
   const parts = String(raw || '').split(/[,;\s]+/).filter(Boolean);
   return { first: parts[0] || '', extra: parts.slice(1).join(', ') };
@@ -3044,7 +3044,7 @@ function dfHelp() {
   '<li><b>A file called “… conflicted copy …” appears:</b> Dropbox saw two versions at once. Don’t open it by habit — open both in turn and keep the one with the most recent classes; delete the other.</li>' +
   '<li><b>“NOT SAVED · file was changed outside this window”:</b> choose <b>Reload from file</b> (safe) unless you know your window has the newer work.</li></ul>' +
   '<div class="warn"><b>One computer at a time.</b> Do not have the data file open in the app on two computers at once, and wait for Dropbox to show “Up to date” before switching computers.</div>' +
-  '<h3>Good habits</h3><ul><li>Press <b>Backup copy</b> every month or so and keep the copy outside the main folder.</li><li>The data file holds client names, emails and phone numbers: on a borrowed or shared computer, sign out of Dropbox and delete the downloaded file when finished.</li><li>Acuity, Zoho and the website are online and are not affected by changing computers.</li></ul>' +
+  '<h3>Good habits</h3><ul><li>Press <b>Backup copy</b> every month or so and keep the copy outside the main folder.</li><li>The data file holds client names, emails and phone numbers: on a borrowed or shared computer, sign out of Dropbox and delete the downloaded file when finished.</li><li>Acuity and the website are online and are not affected by changing computers.</li></ul>' +
   '<div style="margin-top:16px;"><button class="btn btn-secondary" onclick="document.getElementById(\'helpOv\').remove()">Close</button></div></div>';
   document.body.appendChild(ov);
 }
@@ -3343,6 +3343,31 @@ function colMailto(g) {
   const body = 'Hi ' + first + ',\n\nYour pottery from ' + g.c.name + ' is ready to collect:\n\n' + lines + '\n\nThanks,\nGeorge\nDimboola Pottery';
   return 'mailto:' + encodeURIComponent((g.s.email || '').split(/[,;\s]+/)[0]) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body);
 }
+
+// ── Text message (SMS) to clients whose pots are ready ──
+const SMS_DEFAULT = 'Hi {first}, your pottery from {class} ({date}) is ready to collect from Dimboola Pottery: {n}. Please reply to arrange a time. George';
+function smsTemplate() { try { return localStorage.getItem('dpSmsTemplate') || SMS_DEFAULT; } catch (x) { return SMS_DEFAULT; } }
+function smsSetTemplate(v) { try { localStorage.setItem('dpSmsTemplate', v); } catch (x) {} renderCollect(); }
+function smsReset() { try { localStorage.removeItem('dpSmsTemplate'); } catch (x) {} renderCollect(); }
+function smsMobile(p) {   // +61 4xx xxx xxx only; anything else (landline, overseas, partial) is not texted
+  const d = String(p || '').replace(/[^\d+]/g, '');
+  if (/^\+614\d{8}$/.test(d)) return d;
+  if (/^04\d{8}$/.test(d)) return '+61' + d.slice(1);
+  if (/^614\d{8}$/.test(d)) return '+' + d;
+  return '';
+}
+function smsFor(g) {
+  const n = g.items.length;
+  const dt = g.c.data.date ? new Date(g.c.data.date + 'T12:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : '';
+  return smsTemplate().replace(/\{first\}/g, (g.s.firstName || 'there').trim()).replace(/\{class\}/g, g.c.name || 'your class')
+    .replace(/\{date\}/g, dt).replace(/\{n\}/g, n + ' pot' + (n !== 1 ? 's' : '')).replace(/\s+\(\)/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+function smsLink(num, body) { return 'sms:' + num + '?&body=' + encodeURIComponent(body); }
+function smsBooker(g) {   // a friend or guest with no mobile: the booker (same Acuity ID) may have one
+  const id = g.s.acuityId; if (!id) return null;
+  return (g.c.data.students || []).find(x => x !== g.s && x.acuityId === id && smsMobile(x.phone)) || null;
+}
+function smsCopy(i) { const g = colGroups()[i]; if (g) colCopy(smsFor(g), 'text message'); }
 async function renderCollect() {
   const w = document.getElementById('colBody'); if (!w) return;
   if (!DF.handle || !DF.data) {
@@ -3354,7 +3379,10 @@ async function renderCollect() {
   const nPots = groups.reduce((n, g) => n + g.items.length, 0);
   if (!groups.length) { w.innerHTML = '<p style="font-size:12px;color:var(--text-muted);">Nothing is ready to collect. Pots appear here when a glaze firing is marked <b>Unloaded</b> (or a pot\'s stage is set to Ready).</p>'; return; }
   let html = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;"><span style="font-size:12px;"><b>${groups.length}</b> client${groups.length !== 1 ? 's' : ''} · <b>${nPots}</b> pot${nPots !== 1 ? 's' : ''} ready</span>
-    <button class="btn btn-secondary" onclick="colCopyEmails()">Copy all emails</button></div>`;
+    <button class="btn btn-secondary" onclick="colCopyEmails()">Copy all emails</button></div>
+    <details style="margin-bottom:14px;font-size:12px;"><summary style="cursor:pointer;">Text message wording</summary>
+      <textarea style="width:100%;max-width:640px;height:64px;margin-top:8px;font:inherit;padding:6px;" onchange="smsSetTemplate(this.value)">${e(smsTemplate())}</textarea>
+      <div style="color:var(--text-muted);margin-top:4px;">Use {first}, {class}, {date}, {n} (pot count). Keep it under 160 characters if you can, and leave promotions out. <a href="#" onclick="smsReset();return false;">Reset wording</a></div></details>`;
   groups.forEach(g => {
     const s = g.s, id = 'col-' + g.c.id + '-' + s.no;
     const since = g.items.reduce((m, x) => (x.p.stageAt && (!m || x.p.stageAt < m)) ? x.p.stageAt : m, '');
@@ -3367,6 +3395,11 @@ async function renderCollect() {
       <div class="fr-body">
         <div style="font-size:12px;display:flex;gap:18px;flex-wrap:wrap;margin:8px 0;">
           ${ph ? `<span>☎ <a href="tel:${e(ph.replace(/[^+\d]/g, ''))}">${e(ph)}</a></span>` : '<span style="color:var(--text-muted);">no phone</span>'}
+          ${(() => { const m = smsMobile(ph), gi = groups.indexOf(g);
+            if (m) return `<span><a href="${e(smsLink(m, smsFor(g)))}">Text ${e(m)}</a> · <a href="#" onclick="smsCopy(${gi});return false;">copy text</a></span>`;
+            const b = smsBooker(g);
+            if (b) return `<span style="color:var(--text-muted);">no mobile · try booker ${e(fullName(b))}: <a href="${e(smsLink(smsMobile(b.phone), smsFor(g)))}">Text ${e(smsMobile(b.phone))}</a></span>`;
+            return '<span style="color:var(--text-muted);">no mobile number: ask the booker or use email</span>'; })()}
           ${em ? `<span>✉ <a href="${e(colMailto(g))}">${e(em)}</a></span>` : '<span style="color:var(--text-muted);">no email</span>'}
           ${s.postcode ? `<span style="color:var(--text-muted);">postcode ${e(s.postcode)}</span>` : ''}
         </div>

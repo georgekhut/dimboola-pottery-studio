@@ -611,6 +611,14 @@
         </label>
         <span id="pastStatus" style="font-size:11px;color:var(--text-muted);"></span>
       </div>
+      <p style="margin-top:14px;">Or add classes from a <b>converted legacy file (.json)</b> — for example the old Client Jobs spreadsheet after conversion. Classes already in the data file (same id, or same date with mostly the same clients) are skipped.</p>
+      <div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;">
+        <label class="btn btn-secondary" style="cursor:pointer;">
+          ↑ Import classes from .json
+          <input type="file" id="classJsonInput" accept=".json" style="display:none;" onchange="importClassJson(this)">
+        </label>
+        <span id="classJsonStatus" style="font-size:11px;color:var(--text-muted);"></span>
+      </div>
     </div>
 
     <div class="panel">
@@ -2144,6 +2152,33 @@ async function importPastClasses(input) {
   if (added.length) toast('Imported ' + added.length + ' past class' + (added.length !== 1 ? 'es' : ''));
 }
 
+async function importClassJson(input) {
+  const st = document.getElementById('classJsonStatus'), f = input.files[0];
+  const say = (t, bad) => { st.textContent = t; st.style.color = bad ? '#c0392b' : 'var(--text-muted)'; };
+  if (!f) return;
+  if (!DF.handle || !DF.data) { say('⚠ Open or create the data file first (buttons at the top of the page).', true); input.value = ''; return; }
+  try {
+    const j = JSON.parse(await f.text());
+    if (!j || j.app !== DF_APP || !Array.isArray(j.classes)) throw new Error('not a Workshop Manager class file');
+    const nm = c => new Set(((c.data && c.data.students) || []).map(x => (x.firstName + ' ' + x.lastName).trim().toLowerCase()));
+    let added = 0, clients = 0; const skipped = [], before = DF.data.classes.slice();   // duplicates are judged against what was already in the file, not against this batch
+    for (const c of j.classes) {
+      if (!c || !c.data) continue;
+      if (before.some(x => x.id === c.id)) { skipped.push(c.name + ' ' + c.data.date + ' (already imported)'); continue; }
+      const mine = nm(c);
+      const dayGap = (u, v) => Math.abs((Date.parse(u + 'T12:00:00Z') - Date.parse(v + 'T12:00:00Z')) / 864e5);
+      const dup = before.find(x => x.data && x.data.date && c.data.date && dayGap(x.data.date, c.data.date) <= 2 && (() => { const o = nm(x); let k = 0; mine.forEach(n => { if (o.has(n)) k++; }); return k >= 1 && k >= Math.min(mine.size, o.size) / 2; })());
+      if (dup) { skipped.push(c.name + ' ' + c.data.date + ' (matches “' + dup.name + '”)'); continue; }
+      DF.data.classes.push({ id: c.id || dfNewId(), name: c.name, updatedAt: c.updatedAt || ((c.data.date || '2000-01-01') + 'T12:00:00.000Z'), data: c.data });
+      added++; clients += (c.data.students || []).length;
+    }
+    input.value = '';
+    if (added) { await dfSave(false); dfRender(); renderCalendar(); }
+    say((added ? '✓ Added ' + added + ' class' + (added !== 1 ? 'es' : '') + ' (' + clients + ' clients).' : 'Nothing new to add.') + (skipped.length ? '  Skipped ' + skipped.length + ': ' + skipped.slice(0, 6).join('; ') + (skipped.length > 6 ? '…' : '') : ''));
+    if (added) toast('Imported ' + added + ' classes');
+  } catch (err) { input.value = ''; say('⚠ Could not import: ' + err.message, true); }
+}
+
 // HTML EXPORT
 // ════════════════════════════════════════
 function exportHTML() {
@@ -3099,7 +3134,7 @@ function renderCalendar() {
   DF.data.classes.forEach(c => {
     const d = c.data || {}, ses = (d.sessions && d.sessions.length > 1) ? d.sessions : (d.date ? [d.date] : []);
     const n = (d.students || []).length, pots = (d.students || []).reduce((a, s) => a + (s.pots || []).length, 0);
-    ses.forEach((iso, i) => put(iso, { kind: 'class', id: c.id, name: c.name, sub: n + ' client' + (n !== 1 ? 's' : '') + ' · ' + pots + ' pot' + (pots !== 1 ? 's' : '') + (ses.length > 1 ? ' · ' + (i + 1) + '/' + ses.length : ''), time: d.time || '' }));
+    ses.forEach((iso, i) => put(iso, { kind: 'class', id: c.id, name: c.name, sub: n + ' client' + (n !== 1 ? 's' : '') + (pots ? ' · ' + pots + ' pot' + (pots !== 1 ? 's' : '') : '') + (ses.length > 1 ? ' · session ' + (i + 1) + '/' + ses.length : ''), time: d.time || '' }));
   });
   (DF.data.firings || []).forEach(f => { if (f.date) put(f.date, { kind: 'fire', name: (f.type === 'glaze' ? 'Glaze' : 'Bisque') + ' firing', sub: (f.pots || []).length + ' pots' }); });
   const first = new Date(Y, m0, 1), lead = (first.getDay() + 6) % 7, days = new Date(Y, m0 + 1, 0).getDate();

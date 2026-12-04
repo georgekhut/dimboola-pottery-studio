@@ -247,6 +247,27 @@
   .pg-add .btn { padding: 6px 8px; font-size: 10px; }
 
   /* TOAST */
+  .cal-search { margin-bottom:14px; }
+  .cal-search input { width:100%; max-width:460px; font-family:'IBM Plex Mono',monospace; font-size:12px; padding:8px 10px; border:1px solid var(--border); background:transparent; color:inherit; border-radius:1px; }
+  .cs-res { margin-top:8px; max-height:340px; overflow:auto; }
+  .cs-person { border:1px solid var(--border); padding:7px 10px; margin-bottom:6px; font-size:11.5px; }
+  .cs-person b { font-family:'Petrona',Georgia,serif; font-size:15px; font-weight:500; }
+  .cs-row { display:flex; gap:8px; align-items:baseline; padding:3px 0; border-top:1px dashed var(--border); flex-wrap:wrap; }
+  .cs-row .btn { padding:2px 8px; font-size:9.5px; }
+  .cal-chip.hi { outline:2px solid var(--clay-warm,#a0522d); background:rgba(160,82,45,.18); }
+  .cal-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+  .cal-head .cal-title { font-family:'Petrona',Georgia,serif; font-size:20px; min-width:170px; }
+  .cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border-top:1px solid var(--border); border-left:1px solid var(--border); }
+  .cal-dow { padding:5px 6px; font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-muted); border-right:1px solid var(--border); border-bottom:1px solid var(--border); }
+  .cal-cell { min-height:92px; padding:4px; border-right:1px solid var(--border); border-bottom:1px solid var(--border); font-size:11px; }
+  .cal-cell.out { background:rgba(0,0,0,.025); color:var(--text-muted); }
+  .cal-cell .dn { font-size:10px; color:var(--text-muted); margin-bottom:3px; }
+  .cal-cell.today .dn { color:#fff; background:var(--clay-warm,#a0522d); display:inline-block; padding:0 5px; border-radius:8px; }
+  .cal-chip { display:block; width:100%; text-align:left; margin-bottom:3px; padding:3px 5px; border:1px solid var(--border); border-left:3px solid var(--clay-warm,#a0522d); background:transparent; font:inherit; font-size:10.5px; line-height:1.3; cursor:pointer; color:var(--text-primary,inherit); }
+  .cal-chip:hover { background:rgba(160,82,45,.08); }
+  .cal-chip.cur { background:rgba(160,82,45,.14); }
+  .cal-chip .sub { display:block; color:var(--text-muted); font-size:9.5px; }
+  .cal-chip.fire { border-left-color:#888; }
   .df-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -8px 0 20px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 2px; font-size: 11px; letter-spacing: 0.04em; color: var(--text-secondary); }
   .df-dot { width: 8px; height: 8px; border-radius: 50%; background: #b8a58f; flex-shrink: 0; }
   .df-dot.ok { background: #3f7d4e; } .df-dot.warn { background: #c8892b; } .df-dot.bad { background: #c0392b; }
@@ -312,6 +333,8 @@
     <button class="tab-btn" onclick="switchTab('pots')">③ Pots &amp; Glazes</button>
     <button class="tab-btn" onclick="switchTab('print')">④ Print &amp; Export</button>
     <button class="tab-btn" onclick="switchTab('firings')">⑤ Firings</button>
+    <button class="tab-btn" onclick="switchTab('collect')">⑥ Ready to collect</button>
+    <button class="tab-btn" onclick="switchTab('calendar')">⑦ Calendar</button>
   </div>
 
   <!-- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ -->
@@ -538,6 +561,20 @@
     </div>
   </div>
 
+  <div class="tab-pane" id="tab-calendar">
+    <div class="panel">
+      <div class="panel-title"><span class="num">7</span> Class Calendar</div>
+      <div id="calBody"></div>
+    </div>
+  </div>
+
+  <div class="tab-pane" id="tab-collect">
+    <div class="panel">
+      <div class="panel-title"><span class="num">6</span> Ready to Collect</div>
+      <div id="colBody"></div>
+    </div>
+  </div>
+
   <div class="tab-pane" id="tab-print">
     <div class="export-panel">
       <div class="export-title">Export &amp; Backup Class Record</div>
@@ -557,6 +594,14 @@
           <input type="file" id="restoreFileInput" accept=".xlsx" style="display:none;" onchange="restoreFromExcel(this)">
         </label>
         <span id="restoreStatus" style="font-size:11px;color:var(--text-muted);"></span>
+      </div>
+      <p style="margin-top:14px;">Or add <b>several past class records at once</b> to the data file. Each file becomes its own class in the class list (your open class is not touched). Pots are marked <b>Collected</b> so they stay out of the firing and collection lists; old glaze names are updated. Classes already in the data file (same name and date) are skipped.</p>
+      <div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;">
+        <label class="btn btn-secondary" style="cursor:pointer;">
+          ↑ Import past classes (.xlsx, several)
+          <input type="file" id="pastFilesInput" accept=".xlsx" multiple style="display:none;" onchange="importPastClasses(this)">
+        </label>
+        <span id="pastStatus" style="font-size:11px;color:var(--text-muted);"></span>
       </div>
     </div>
 
@@ -693,10 +738,12 @@ function switchTab(name) {
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('tab-'+name).classList.add('active');
-  const idx = ['setup','roll','pots','print','firings'].indexOf(name);
+  const idx = ['setup','roll','pots','print','firings','collect','calendar'].indexOf(name);
   document.querySelectorAll('.tab-btn')[idx].classList.add('active');
   renderAll();
   if (name === 'firings') renderFirings();
+  if (name === 'collect') renderCollect();
+  if (name === 'calendar') renderCalendar();
 }
 
 // ════════════════════════════════════════
@@ -807,7 +854,7 @@ function setShip(sid, on, el) {
   renderCartonList(); renderJobPreview();
 }
 function setShipAddr(sid, v) { const s = students.find(x => x.id === sid); if (s) s.shipAddress = v; }
-function setPot(sid,pi,f,v) { const s=students.find(s=>s.id===sid); if(s&&s.pots[pi]){s.pots[pi][f]=v; if(f==='stage')updateSum();} }
+function setPot(sid,pi,f,v) { const s=students.find(s=>s.id===sid); if(s&&s.pots[pi]){s.pots[pi][f]=v; if(f==='stage'){stampStage(s.pots[pi]);updateSum();}} }
 
 // ════════════════════════════════════════
 // RENDER ORCHESTRATOR
@@ -967,6 +1014,7 @@ function gridSet(el, field, value) {
     const idEl = cell.querySelector('.pg-id'); if (idEl) idEl.textContent = potId(s, s.pots[s.pots.length - 1]);
   }
   s.pots[+cell.dataset.pi][field] = value;
+  if (field === 'stage') stampStage(s.pots[+cell.dataset.pi]);
   updateSum();
 }
 
@@ -2015,6 +2063,79 @@ function restoreFromExcel(input) {
   reader.readAsArrayBuffer(file);
 }
 
+// ════════════════════════════════════════
+// IMPORT PAST CLASSES — several app-exported .xlsx files straight into the data file
+// ════════════════════════════════════════
+const MONTHS_EN = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+function xlsxDateToIso(txt) {                       // "Saturday 16 May 2026" → "2026-05-16" (no timezone shift)
+  const m = String(txt || '').match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
+  const mi = m ? MONTHS_EN.indexOf(m[2].toLowerCase()) : -1;
+  if (mi < 0) return '';
+  return m[3] + '-' + String(mi + 1).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+}
+function xlsxToClassData(wb) {
+  const need = ['Class Summary', 'Student Roll', 'Pots & Glazes'].filter(n => !wb.SheetNames.includes(n));
+  if (need.length) throw new Error('missing sheet(s): ' + need.join(', '));
+  const sm = {};
+  XLSX.utils.sheet_to_json(wb.Sheets['Class Summary'], { header: 1 }).forEach(r => { if (r[0] && r[1] != null) sm[String(r[0]).trim()] = r[1]; });
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets['Student Roll'], { header: 1 });
+  const hd = (rows[0] || []).map(h => String(h || '').trim()), c = h => hd.indexOf(h);
+  const T = (r, h) => c(h) < 0 ? '' : String(r[c(h)] == null ? '' : r[c(h)]).trim();
+  const list = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i]; if (!r || r.every(v => v == null || v === '')) continue;
+    list.push({ id: list.length + 1, no: parseInt(r[c('#')], 10) || list.length + 1, firstName: T(r, 'First Name'), lastName: T(r, 'Last Name'),
+      phone: T(r, 'Phone'), email: T(r, 'Email'), postcode: T(r, 'Postcode'), note: T(r, 'Note'), source: T(r, 'Source') || 'manual',
+      acuityId: T(r, 'Acuity ID'), certCode: T(r, 'Cert Code'), ship: /^y/i.test(T(r, 'Ship')), shipAddress: T(r, 'Ship Address'), cartons: 1, pots: [] });
+  }
+  if (!list.length) throw new Error('no students in Student Roll');
+  const iso = xlsxDateToIso(sm['Date']);
+  const pr = XLSX.utils.sheet_to_json(wb.Sheets['Pots & Glazes'], { header: 1 });
+  const ph = (pr[0] || []).map(h => String(h || '').trim()), pc = h => ph.indexOf(h);
+  const P = (r, h) => pc(h) < 0 ? '' : String(r[pc(h)] == null ? '' : r[pc(h)]).trim();
+  let renamed = 0, pots = 0;
+  for (let i = 1; i < pr.length; i++) {
+    const r = pr[i]; if (!r || r.every(v => v == null || v === '')) continue;
+    if (P(r, 'Pot #') === '—') continue;
+    const desc = P(r, 'Description'), raw = P(r, 'Glaze'), glaze = GLAZE_RENAMES[raw] || raw;
+    if (!desc && !glaze) continue;
+    if (glaze !== raw) renamed++;
+    const st = list.find(x => x.firstName === P(r, 'Student First') && x.lastName === P(r, 'Student Last'));
+    if (!st) continue;
+    st.pots.push({ description: desc, clay: P(r, 'Clay') || 'White Stoneware', glaze, note: P(r, 'Note'), stage: 'collected', stageAt: iso || undefined });
+    pots++;
+  }
+  normPots(list);
+  const data = { className: String(sm['Class Name'] || '').trim(), studioName: sm['Studio'] || 'Dimboola Pottery Classes', date: iso,
+    time: String(sm['Time'] || '').trim(), sessions: [], uid: list.length + 1, students: list };
+  return { data, pots, renamed };
+}
+async function importPastClasses(input) {
+  const st = document.getElementById('pastStatus'), files = [...input.files];
+  const say = (t, bad) => { st.textContent = t; st.style.color = bad ? '#c0392b' : 'var(--text-muted)'; };
+  if (!files.length) return;
+  if (!DF.handle || !DF.data) { say('⚠ Open or create the data file first (buttons at the top of the page).', true); input.value = ''; return; }
+  say('Reading ' + files.length + ' file' + (files.length !== 1 ? 's' : '') + '…');
+  const added = [], skipped = [], failed = [];
+  for (const f of files) {
+    try {
+      const { data, pots, renamed } = xlsxToClassData(XLSX.read(new Uint8Array(await f.arrayBuffer()), { type: 'array' }));
+      const name = data.className || f.name.replace(/\.xlsx$/i, '');
+      if (DF.data.classes.some(x => (x.data && x.data.date) === data.date && String(x.name).trim().toLowerCase() === name.toLowerCase())) { skipped.push(f.name); continue; }
+      DF.data.classes.push({ id: dfNewId(), name, updatedAt: (data.date || '2000-01-01') + 'T12:00:00.000Z', data });
+      added.push(name + ' ' + data.date + ' (' + data.students.length + ' clients, ' + pots + ' pots' + (renamed ? ', ' + renamed + ' glazes renamed' : '') + ')');
+    } catch (err) { failed.push(f.name + ': ' + err.message); }
+  }
+  input.value = '';
+  if (added.length) { await dfSave(false); dfRender(); }
+  const bits = [];
+  if (added.length) bits.push('✓ Added ' + added.length + ' class' + (added.length !== 1 ? 'es' : '') + ': ' + added.join('; '));
+  if (skipped.length) bits.push('Skipped (already in file): ' + skipped.join(', '));
+  if (failed.length) bits.push('⚠ Could not read: ' + failed.join('; '));
+  say(bits.join('  ·  ') || 'Nothing imported.', !!failed.length && !added.length);
+  if (added.length) toast('Imported ' + added.length + ' past class' + (added.length !== 1 ? 'es' : ''));
+}
+
 // HTML EXPORT
 // ════════════════════════════════════════
 function exportHTML() {
@@ -2870,6 +2991,80 @@ function dfRender() {
 }
 
 // ════════════════════════════════════════
+// CALENDAR — every class (and firing) in the data file on a month grid; click a class to open it
+// ════════════════════════════════════════
+let calMonth = null;   // first day of the month shown, 'YYYY-MM-01'
+let calQ = '', calHi = '';   // client search text; class id to highlight on the grid
+const calIso = (y, m, d) => y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+function calShift(n) {
+  const [y, m] = calMonth.split('-').map(Number), d = new Date(y, m - 1 + n, 1);
+  calMonth = calIso(d.getFullYear(), d.getMonth(), 1); renderCalendar();
+}
+function calToday() { const t = new Date(); calMonth = calIso(t.getFullYear(), t.getMonth(), 1); renderCalendar(); }
+function calOpen(id) { dfSwitch(id); }
+function calShow(id) {                                   // jump the grid to a class's month and highlight it
+  const c = DF.data.classes.find(x => x.id === id); if (!c || !c.data) return;
+  const d = (c.data.sessions && c.data.sessions[0]) || c.data.date; if (!d) return;
+  calMonth = d.slice(0, 7) + '-01'; calHi = id; renderCalendar();
+}
+function calSearchHtml(q) {
+  q = (q || '').trim().toLowerCase(); if (q.length < 2) return '<div style="font-size:11px;color:var(--text-muted);">Type at least 2 letters of a name, email or phone digits.</div>';
+  const digits = q.replace(/\D/g, ''), people = {};
+  DF.data.classes.forEach(c => ((c.data && c.data.students) || []).forEach(s => {
+    const hay = (fullName(s) + ' ' + (s.email || '') + ' ' + (s.note || '')).toLowerCase();
+    if (!(hay.includes(q) || (digits.length >= 4 && String(s.phone || '').replace(/\D/g, '').includes(digits)))) return;
+    const em = String(s.email || '').split(/[,;\s]+/)[0].toLowerCase(), key = em || fullName(s).toLowerCase();
+    const P = people[key] = people[key] || { name: fullName(s), email: em, rows: [] };
+    P.rows.push({ c, s });
+  }));
+  const list = Object.values(people).sort((a, b) => a.name.localeCompare(b.name));
+  if (!list.length) return '<div style="font-size:11px;color:var(--text-muted);">No client matches “' + e(q) + '”.</div>';
+  return list.slice(0, 25).map(P => {
+    const rows = P.rows.sort((a, b) => String((b.c.data || {}).date).localeCompare(String((a.c.data || {}).date))).map(({ c, s }) => {
+      const pots = (s.pots || []).map(p => (p.description || 'pot') + (p.glaze ? ' (' + p.glaze + ')' : '')).join(', ');
+      return '<div class="cs-row"><span style="min-width:84px;">' + e((c.data || {}).date || 'no date') + '</span><span style="flex:1;min-width:180px;">' + e(c.name) + (fullName(s) !== P.name ? ' <span style="color:var(--text-muted);">as ' + e(fullName(s)) + '</span>' : '') +
+        '<span style="color:var(--text-muted);display:block;">' + (pots ? e(pots) : 'no pots recorded') + '</span></span>' +
+        '<button class="btn btn-secondary" onclick="calShow(\'' + e(c.id) + '\')">Show on calendar</button><button class="btn btn-secondary" onclick="calOpen(\'' + e(c.id) + '\')">Open class</button></div>';
+    }).join('');
+    return '<div class="cs-person"><b>' + e(P.name) + '</b> <span style="color:var(--text-muted);">' + e(P.email) + ' · ' + P.rows.length + ' class' + (P.rows.length !== 1 ? 'es' : '') + '</span>' + rows + '</div>';
+  }).join('') + (list.length > 25 ? '<div style="font-size:11px;color:var(--text-muted);">Showing the first 25 — type more of the name to narrow.</div>' : '');
+}
+function calSearch(v) { calQ = v; const r = document.getElementById('calResults'); if (r) r.innerHTML = calSearchHtml(v); }
+function renderCalendar() {
+  const w = document.getElementById('calBody'); if (!w) return;
+  if (!DF.handle || !DF.data) {
+    w.innerHTML = '<p style="font-size:12px;color:var(--text-muted);">The calendar shows every class in the data file. Use <b>Open data file</b> or <b>Create new data file</b> at the top of the page first.</p>';
+    return;
+  }
+  if (!calMonth) { const cur = (DF.data.classes.find(c => c.id === DF.curId) || {}).data; const d0 = (cur && cur.date) || new Date().toISOString().slice(0, 10); calMonth = d0.slice(0, 7) + '-01'; }
+  const [Y, M] = calMonth.split('-').map(Number), m0 = M - 1;
+  const by = {};
+  const put = (iso, item) => { (by[iso] = by[iso] || []).push(item); };
+  DF.data.classes.forEach(c => {
+    const d = c.data || {}, ses = (d.sessions && d.sessions.length > 1) ? d.sessions : (d.date ? [d.date] : []);
+    const n = (d.students || []).length, pots = (d.students || []).reduce((a, s) => a + (s.pots || []).length, 0);
+    ses.forEach((iso, i) => put(iso, { kind: 'class', id: c.id, name: c.name, sub: n + ' client' + (n !== 1 ? 's' : '') + ' · ' + pots + ' pot' + (pots !== 1 ? 's' : '') + (ses.length > 1 ? ' · ' + (i + 1) + '/' + ses.length : ''), time: d.time || '' }));
+  });
+  (DF.data.firings || []).forEach(f => { if (f.date) put(f.date, { kind: 'fire', name: (f.type === 'glaze' ? 'Glaze' : 'Bisque') + ' firing', sub: (f.pots || []).length + ' pots' }); });
+  const first = new Date(Y, m0, 1), lead = (first.getDay() + 6) % 7, days = new Date(Y, m0 + 1, 0).getDate();
+  const total = Math.ceil((lead + days) / 7) * 7, todayIso = new Date().toISOString().slice(0, 10), localToday = calIso(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+  let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => '<div class="cal-dow">' + d + '</div>').join('');
+  for (let i = 0; i < total; i++) {
+    const dt = new Date(Y, m0, 1 - lead + i), iso = calIso(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    const chips = (by[iso] || []).sort((a, b) => (a.time || '').localeCompare(b.time || '')).map(it => it.kind === 'class'
+      ? '<button class="cal-chip' + (it.id === DF.curId ? ' cur' : '') + (it.id === calHi ? ' hi' : '') + '" onclick="calOpen(\'' + e(it.id) + '\')" title="' + e(it.name) + '">' + e(it.name) + '<span class="sub">' + (it.time ? e(it.time) + ' · ' : '') + e(it.sub) + '</span></button>'
+      : '<button class="cal-chip fire" onclick="switchTab(\'firings\')">🔥 ' + e(it.name) + '<span class="sub">' + e(it.sub) + '</span></button>').join('');
+    cells += '<div class="cal-cell' + (dt.getMonth() !== m0 ? ' out' : '') + (iso === localToday ? ' today' : '') + '"><div class="dn">' + dt.getDate() + '</div>' + chips + '</div>';
+  }
+  const nClasses = DF.data.classes.length;
+  w.innerHTML = '<div class="cal-search"><input type="search" id="calSearchInput" placeholder="Search a client — name, email or phone — across all classes" value="' + e(calQ) + '" oninput="calSearch(this.value)"><div class="cs-res" id="calResults">' + (calQ ? calSearchHtml(calQ) : '') + '</div></div>' +
+    '<div class="cal-head"><button class="btn btn-secondary" onclick="calShift(-1)">‹</button><div class="cal-title">' +
+    first.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) + '</div><button class="btn btn-secondary" onclick="calShift(1)">›</button>' +
+    '<button class="btn btn-ghost" onclick="calToday()">Today</button><span style="font-size:11px;color:var(--text-muted);margin-left:auto;">' + nClasses + ' class' + (nClasses !== 1 ? 'es' : '') + ' in the data file · click a class to open it</span></div>' +
+    '<div class="cal-grid">' + cells + '</div>';
+}
+
+// ════════════════════════════════════════
 // FIRINGS — kiln-load records (bisque and glaze), kept in the data file so they can span classes
 // ════════════════════════════════════════
 // firing = { id, type:'bisque'|'glaze', date, notes, status:'loading'|'fired'|'unloaded', pots:[{c:classId, id:'03-2', label}] }
@@ -2930,7 +3125,14 @@ async function frSetStatus(fid, status) {
   const all = frAllPots();
   const target = status === 'fired' ? (f.type === 'bisque' ? 'bisqued' : 'glazed') : (f.type === 'glaze' ? 'ready' : null);
   if (!f.pots.length && !confirm('This firing has no pots in it. Continue?')) return;
-  if (target) f.pots.forEach(r => { const it = all.find(x => x.key === frKey(r.c, r.id)); if (it) it.p.stage = target; });
+  let when = status === 'fired' ? (f.date || '') : '';
+  if (status === 'unloaded') {
+    const inp = document.getElementById('frUnl-' + fid);
+    when = (inp && inp.value) || new Date().toISOString().split('T')[0];
+    if (f.date && when < f.date) { toast('The unload date cannot be before the firing date (' + f.date + ')'); return; }
+    f.unloadedDate = when;
+  }
+  if (target) f.pots.forEach(r => { const it = all.find(x => x.key === frKey(r.c, r.id)); if (it) { it.p.stage = target; stampStage(it.p, when || undefined); } });
   f.status = status;
   await frCommit();
   toast(status === 'fired' ? (f.pots.length + ' pots marked ' + frStageLabel(target)) : (target ? f.pots.length + ' pots marked Ready' : 'Firing unloaded'));
@@ -2969,7 +3171,7 @@ async function renderFirings() {
       <span class="fr-type fr-${f.type}">${f.type === 'bisque' ? 'Bisque' : 'Glaze'}</span>
       <span class="fr-date">${e(frDate(f.date))}</span>
       <span class="fr-n">${f.pots.length} pot${f.pots.length !== 1 ? 's' : ''}</span>
-      <span class="fr-status fr-s-${f.status}">${FIRING_STATUS[f.status]}</span>
+      <span class="fr-status fr-s-${f.status}">${FIRING_STATUS[f.status]}${f.status === 'unloaded' && f.unloadedDate ? ' ' + e(frDate(f.unloadedDate)) : ''}</span>
       <span class="fr-notes">${e(f.notes || '')}</span><span class="fr-caret">${open ? '▾' : '▸'}</span></div>`;
     if (open) {
       html += '<div class="fr-body">';
@@ -2994,10 +3196,96 @@ async function renderFirings() {
       }
       html += '<div style="display:flex;gap:9px;margin-top:16px;flex-wrap:wrap;">';
       if (f.status === 'loading') html += `<button class="btn btn-green" onclick="frSetStatus('${f.id}','fired')">Mark fired → pots ${f.type === 'bisque' ? 'Bisqued' : 'Glazed'}</button>`;
-      if (f.status === 'fired') html += `<button class="btn btn-green" onclick="frSetStatus('${f.id}','unloaded')">Mark unloaded${f.type === 'glaze' ? ' → pots Ready' : ''}</button>`;
+      if (f.status === 'fired') html += `<label style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-secondary);">Unloaded on <input type="date" id="frUnl-${f.id}" value="${today}" min="${e(f.date || '')}" style="padding:6px 8px;"></label><button class="btn btn-green" onclick="frSetStatus('${f.id}','unloaded')">Mark unloaded${f.type === 'glaze' ? ' → pots Ready' : ''}</button>`;
       html += `<button class="btn btn-ghost" onclick="frDelete('${f.id}')">Delete firing</button></div></div>`;
     }
     html += '</div>';
+  });
+  w.innerHTML = html;
+}
+
+
+// ════════════════════════════════════════
+// READY TO COLLECT — every client, across all classes in the data file, with pots at stage Ready
+// ════════════════════════════════════════
+const stampStage = (p, date) => { p.stageAt = date || new Date().toISOString().split('T')[0]; };
+function colGroups() {
+  const g = {};
+  frAllPots().filter(x => x.p.stage === 'ready').forEach(x => {
+    const k = x.c.id + '|' + x.s.no;
+    (g[k] = g[k] || { key: k, c: x.c, s: x.s, items: [] }).items.push(x);
+  });
+  const since = grp => grp.items.reduce((m, x) => (x.p.stageAt && (!m || x.p.stageAt < m)) ? x.p.stageAt : m, '');
+  return Object.values(g).sort((a, b) => (since(a) || '9999').localeCompare(since(b) || '9999') || String(a.c.data.date).localeCompare(String(b.c.data.date)));
+}
+async function colMark(domId, to) {
+  if (!frReady()) return;
+  const card = document.getElementById(domId); if (!card) return;
+  const all = frAllPots(); let n = 0;
+  card.querySelectorAll('.col-cb:checked').forEach(cb => {
+    const it = all.find(x => x.key === cb.value);
+    if (it && it.p.stage === 'ready') { it.p.stage = to; stampStage(it.p); n++; }
+  });
+  if (!n) { toast('Tick the pots first'); return; }
+  await dfSave(false); renderAll(); renderCollect();
+  toast(n + ' pot' + (n !== 1 ? 's' : '') + ' marked ' + frStageLabel(to));
+}
+function colCopy(text, what) {
+  const done = () => toast(what + ' copied');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => colCopyFallback(text, done));
+  else colCopyFallback(text, done);
+}
+function colCopyFallback(text, done) {
+  const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+  try { document.execCommand('copy'); done(); } catch (e) { toast('Could not copy'); }
+  t.remove();
+}
+function colCopyEmails() {
+  const em = [...new Set(colGroups().map(g => (g.s.email || '').trim().split(/[,;\s]+/)[0]).filter(Boolean))];
+  if (!em.length) { toast('No email addresses'); return; }
+  colCopy(em.join(', '), em.length + ' email address' + (em.length !== 1 ? 'es' : ''));
+}
+function colMailto(g) {
+  const first = (g.s.firstName || 'there').trim();
+  const lines = g.items.map(x => '• ' + x.id + ' ' + (x.p.description || 'pot')).join('\n');
+  const subj = 'Your pottery is ready to collect';
+  const body = 'Hi ' + first + ',\n\nYour pottery from ' + g.c.name + ' is ready to collect:\n\n' + lines + '\n\nThanks,\nGeorge\nDimboola Pottery';
+  return 'mailto:' + encodeURIComponent((g.s.email || '').split(/[,;\s]+/)[0]) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body);
+}
+async function renderCollect() {
+  const w = document.getElementById('colBody'); if (!w) return;
+  if (!DF.handle || !DF.data) {
+    w.innerHTML = '<p style="font-size:12px;color:var(--text-muted);">This list gathers ready pots from every class, so it reads the data file. Use <b>Open data file</b> or <b>Create new data file</b> at the top of the page first.</p>';
+    return;
+  }
+  if (!DF.curId && !dfIsEmpty(dfSnapshot()) && DF.state === 'ok') await dfSave(false);
+  const groups = colGroups();
+  const nPots = groups.reduce((n, g) => n + g.items.length, 0);
+  if (!groups.length) { w.innerHTML = '<p style="font-size:12px;color:var(--text-muted);">Nothing is ready to collect. Pots appear here when a glaze firing is marked <b>Unloaded</b> (or a pot\'s stage is set to Ready).</p>'; return; }
+  let html = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;"><span style="font-size:12px;"><b>${groups.length}</b> client${groups.length !== 1 ? 's' : ''} · <b>${nPots}</b> pot${nPots !== 1 ? 's' : ''} ready</span>
+    <button class="btn btn-secondary" onclick="colCopyEmails()">Copy all emails</button></div>`;
+  groups.forEach(g => {
+    const s = g.s, id = 'col-' + g.c.id + '-' + s.no;
+    const since = g.items.reduce((m, x) => (x.p.stageAt && (!m || x.p.stageAt < m)) ? x.p.stageAt : m, '');
+    const ph = (s.phone || '').trim(), em = (s.email || '').trim().split(/[,;\s]+/)[0];
+    html += `<div class="fr-card" id="${id}"><div class="fr-head" style="cursor:default;">
+        <span class="fr-date">${e(fullName(s) || 'New Student')}</span>
+        <span class="fr-n">${String(s.no).padStart(2, '0')} · ${e(g.c.name)}${g.c.data.date ? ' · ' + e(g.c.data.date) : ''}</span>
+        ${s.ship ? '<span class="fr-type fr-glaze">Ship</span>' : ''}
+        <span class="fr-notes">${since ? 'ready since ' + e(frDate(since)) : ''}</span></div>
+      <div class="fr-body">
+        <div style="font-size:12px;display:flex;gap:18px;flex-wrap:wrap;margin:8px 0;">
+          ${ph ? `<span>☎ <a href="tel:${e(ph.replace(/[^+\d]/g, ''))}">${e(ph)}</a></span>` : '<span style="color:var(--text-muted);">no phone</span>'}
+          ${em ? `<span>✉ <a href="${e(colMailto(g))}">${e(em)}</a></span>` : '<span style="color:var(--text-muted);">no email</span>'}
+          ${s.postcode ? `<span style="color:var(--text-muted);">postcode ${e(s.postcode)}</span>` : ''}
+        </div>
+        ${s.ship && s.shipAddress ? `<div style="font-size:12px;white-space:pre-wrap;margin-bottom:8px;"><b>Ship to:</b> ${e(s.shipAddress)}</div>` : ''}
+        ${g.items.map(x => `<label class="fr-pot"><input type="checkbox" class="col-cb" value="${e(x.key)}" checked> <b>${e(x.id)}</b> ${e(x.p.description || 'pot')} <span style="color:var(--text-muted);">${e((x.p.clay || '').replace(' Stoneware', ''))}${x.p.glaze ? ' · ' + e(x.p.glaze) : ''}</span></label>`).join('')}
+        <div style="display:flex;gap:9px;margin-top:12px;flex-wrap:wrap;">
+          <button class="btn ${s.ship ? 'btn-secondary' : 'btn-green'}" onclick="colMark('${id}','collected')">Mark ticked as collected</button>
+          <button class="btn ${s.ship ? 'btn-green' : 'btn-secondary'}" onclick="colMark('${id}','shipped')">Mark ticked as shipped</button>
+        </div>
+      </div></div>`;
   });
   w.innerHTML = html;
 }

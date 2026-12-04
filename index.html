@@ -272,6 +272,7 @@
   .df-dot { width: 8px; height: 8px; border-radius: 50%; background: #b8a58f; flex-shrink: 0; }
   .df-dot.ok { background: #3f7d4e; } .df-dot.warn { background: #c8892b; } .df-dot.bad { background: #c0392b; }
   .df-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .df-hint { display:block; margin-top:3px; font-size:11px; font-weight:400; letter-spacing:0; color:var(--text-muted); }
   .df-bar .btn { padding: 5px 10px; font-size: 10px; }
   .df-bar select { font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 5px 8px; max-width: 320px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 1px; }
   .toast { position: fixed; bottom: 22px; right: 22px; background: var(--kiln-black); color: var(--ash-white); padding: 11px 18px; border-radius: 2px; font-size: 11px; letter-spacing: 0.06em; opacity: 0; transform: translateY(8px); transition: all 0.2s; pointer-events: none; z-index: 999; }
@@ -2787,7 +2788,13 @@ function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t
 // ════════════════════════════════════════
 const DF_APP = 'dimboola-workshop-manager';
 const DF_TYPES = [{ description: 'Workshop Manager data', accept: { 'application/json': ['.json'] } }];
-const DF = { handle: null, name: '', data: null, curId: null, lastSnap: '', lastMod: 0, saving: false, state: 'none', msg: '', savedAt: null };
+// Where the real data file lives (shown in the prompt when nothing is connected). Chrome cannot open a file by
+// path, so this is a reminder for the person; the last-used file is also remembered in this browser (IndexedDB).
+const DF_HOME = { file: 'dimboola-data.json', where: 'Dropbox › Pottery Studio › Workshop Manager app' };
+const dfIdb = () => new Promise((res, rej) => { const r = indexedDB.open('dimboola-wm', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function dfIdbGet(k) { try { const db = await dfIdb(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; } }
+async function dfIdbSet(k, v) { try { const db = await dfIdb(); await new Promise(res => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch (e) {} }
+const DF = { last: null, handle: null, name: '', data: null, curId: null, lastSnap: '', lastMod: 0, saving: false, state: 'none', msg: '', savedAt: null };
 const dfCan = () => typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
 const dfVal = id => (document.getElementById(id) || {}).value || '';
 const dfNewId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2872,6 +2879,7 @@ setInterval(dfTick, 1500);
 async function dfFlush() { if (DF.handle && DF.state === 'ok') await dfTick(); }
 
 async function dfAttach(h) {
+  if (h.name !== DF_HOME.file && !confirm('You chose "' + h.name + '", but the usual data file is "' + DF_HOME.file + '" (' + DF_HOME.where + ').\n\nOK = use "' + h.name + '" anyway\nCancel = choose again')) return;
   const f = await h.getFile();
   const parsed = dfParse(await f.text());
   const cur = dfSnapshot();
@@ -2887,28 +2895,36 @@ async function dfAttach(h) {
     const pick = parsed.classes.find(c => c.id === parsed.currentId) || dfLatest();
     dfLoadClass(pick);
   } else { DF.curId = null; DF.lastSnap = ''; await dfSave(true); }
+  DF.last = h; dfIdbSet('last', h);
   dfRender();
   toast('Data file connected — saving automatically');
 }
 
 async function dfOpen() {
   try {
-    const [h] = await window.showOpenFilePicker({ id: 'dimboola-data', types: DF_TYPES, multiple: false });
+    const [h] = await window.showOpenFilePicker(Object.assign({ id: 'dimboola-data', types: DF_TYPES, multiple: false }, DF.last ? { startIn: DF.last } : {}));
     await dfAttach(h);
   } catch (e) { if (e.name !== 'AbortError') { DF.msg = e.message || String(e); alert('Could not open the data file.\n\n' + DF.msg); } }
 }
 async function dfCreate() {
   try {
-    const h = await window.showSaveFilePicker({ id: 'dimboola-data', suggestedName: 'dimboola-data.json', types: DF_TYPES });
+    const h = await window.showSaveFilePicker({ id: 'dimboola-data', suggestedName: DF_HOME.file, types: DF_TYPES });
     const f = await h.getFile();
     if (f.size > 0 && !confirm('"' + h.name + '" already has content.\n\nReplace it with a new, empty data file? (Use "Open data file" instead to keep what is in it.)')) return;
     if (DF.handle) await dfFlush();
     DF.handle = h; DF.name = h.name; DF.data = { app: DF_APP, version: 1, classes: [], firings: [] };
-    DF.lastMod = 0; DF.state = 'ok'; DF.lastSnap = '';
+    DF.lastMod = 0; DF.state = 'ok'; DF.lastSnap = ''; DF.last = h; dfIdbSet('last', h);
     if (!DF.curId) DF.curId = null;
     await dfSave(true);
     toast('New data file created — saving automatically');
   } catch (e) { if (e.name !== 'AbortError') alert('Could not create the data file.\n\n' + (e.message || e)); }
+}
+async function dfReconnectLast() {            // one click: reopen the file used last time
+  try {
+    const p = await DF.last.requestPermission({ mode: 'readwrite' });
+    if (p !== 'granted') { toast('Permission was not granted'); return; }
+    await dfAttach(DF.last);
+  } catch (e) { alert('Could not reopen ' + (DF.last && DF.last.name) + '.\n\n' + (e.message || e) + '\n\nUse "Open data file" and choose it again.'); }
 }
 async function dfReconnect() {
   try {
@@ -2959,6 +2975,15 @@ async function dfBackup() {
   } catch (e) { if (e.name !== 'AbortError') alert('Could not save the backup.\n\n' + (e.message || e)); }
 }
 
+window.addEventListener('DOMContentLoaded', async () => {
+  const h = await dfIdbGet('last');
+  if (h && h.kind === 'file') {
+    DF.last = h;
+    try { if (!DF.handle && (await h.queryPermission({ mode: 'readwrite' })) === 'granted') { await dfAttach(h); return; } } catch (e) {}
+  }
+  dfRender();
+});
+
 function dfRender() {
   const bar = document.getElementById('dfBar'); if (!bar) return;
   const dot = document.getElementById('dfDot'), st = document.getElementById('dfStatus'), ac = document.getElementById('dfActions');
@@ -2970,8 +2995,8 @@ function dfRender() {
   }
   if (!DF.handle) {
     dot.className = 'df-dot warn';
-    st.textContent = 'No data file connected. Your work is not being saved.';
-    ac.innerHTML = B('primary', 'dfOpen()', 'Open data file') + B('secondary', 'dfCreate()', 'Create new data file');
+    st.innerHTML = '<b>No data file connected. Your work is not being saved.</b><span class="df-hint">Open <b>' + e(DF_HOME.file) + '</b> — in ' + e(DF_HOME.where) + '. <span style="opacity:.8;">Not a “-TEST” or “backup” copy.</span></span>';
+    ac.innerHTML = (DF.last ? B('primary', 'dfReconnectLast()', 'Reopen ' + e(DF.last.name)) : '') + B(DF.last ? 'secondary' : 'primary', 'dfOpen()', 'Open data file') + B('secondary', 'dfCreate()', 'Create new data file');
     return;
   }
   const time = DF.savedAt ? DF.savedAt.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }) : '';

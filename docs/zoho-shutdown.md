@@ -20,3 +20,9 @@ Zoho CRM and Zoho Flow are no longer used. Reasons:
 4. Wait a week or two, then delete the CRM account (Setup → General → Company Settings → Company Details → Delete CRM account; needs Free edition and a single user).
 5. Close the Zoho account (accounts.zoho.com → Settings → Close Account). Permanent: deletes data in all Zoho apps.
 6. Tidy: delete exported CSVs when no longer needed; delete `zoho-contacts-past-clients-2026-12-04.csv` from Dropbox › to-import.
+
+## Texting (built 4 Dec 2026): ⑧ Messages tab
+- **Collection notice:** recipients = everyone with pots Ready. Enter availability once ({times}); message fills {first}, {class}, {made} (date the class was made), {n}. One text per mobile number. Text links open Messages on the Mac (needs iPhone with Text Message Forwarding); each click is logged ("texted 2 days ago", undo).
+- **Early-bird notice:** filter = people who did a term course (class with 2+ sessions) / every class / class name contains. One text per mobile, most recent class. {next} and {link} entered once. "Reply STOP to opt out." is added automatically. CSV export of ticked clients for a bulk SMS service.
+- **Do not text list:** numbers added by hand when someone replies STOP (the app cannot read replies). Stored in the data file under `messages.optOut`; the sent log is `messages.log`.
+- **Consent (decision 4 Dec):** George chose to text past clients with an opt-out line (inferred consent from an existing relationship). ACMA says inferred consent is weaker than express consent and does not cover messages straight after a purchase. Express consent (Acuity consent question) is the safer route; revisit before a big early-bird send. Honour STOP within 5 working days.

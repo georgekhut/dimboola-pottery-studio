@@ -343,6 +343,7 @@
     <button class="tab-btn" onclick="switchTab('firings')">⑤ Firings</button>
     <button class="tab-btn" onclick="switchTab('collect')">⑥ Ready to collect</button>
     <button class="tab-btn" onclick="switchTab('calendar')">⑦ Calendar</button>
+    <button class="tab-btn" onclick="switchTab('messages')">⑧ Messages</button>
   </div>
 
   <!-- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ -->
@@ -576,6 +577,13 @@
     </div>
   </div>
 
+  <div class="tab-pane" id="tab-messages">
+    <div class="panel">
+      <div class="panel-title"><span class="num">8</span> Text messages</div>
+      <div id="msgBody"></div>
+    </div>
+  </div>
+
   <div class="tab-pane" id="tab-collect">
     <div class="panel">
       <div class="panel-title"><span class="num">6</span> Ready to Collect</div>
@@ -754,12 +762,13 @@ function switchTab(name) {
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('tab-'+name).classList.add('active');
-  const idx = ['setup','roll','pots','print','firings','collect','calendar'].indexOf(name);
+  const idx = ['setup','roll','pots','print','firings','collect','calendar','messages'].indexOf(name);
   document.querySelectorAll('.tab-btn')[idx].classList.add('active');
   renderAll();
   if (name === 'firings') renderFirings();
   if (name === 'collect') renderCollect();
   if (name === 'calendar') renderCalendar();
+  if (name === 'messages') renderMessages();
 }
 
 // ════════════════════════════════════════
@@ -2177,6 +2186,167 @@ async function importClassJson(input) {
     say((added ? '✓ Added ' + added + ' class' + (added !== 1 ? 'es' : '') + ' (' + clients + ' clients).' : 'Nothing new to add.') + (skipped.length ? '  Skipped ' + skipped.length + ': ' + skipped.slice(0, 6).join('; ') + (skipped.length > 6 ? '…' : '') : ''));
     if (added) toast('Imported ' + added + ' classes');
   } catch (err) { input.value = ''; say('⚠ Could not import: ' + err.message, true); }
+}
+
+
+// ══════════════════════════════════════════════
+// ⑧ MESSAGES: texts to clients, sent from your own phone (Messages on the Mac → iPhone)
+// ══════════════════════════════════════════════
+const MSG = { mode: 'collect', ebFilter: 'courses', ebText: '', sel: {} };
+const MSG_DEF = {
+  collect: 'Hi {first}, your {class} pottery ({n}, made {made}) is ready to collect from Dimboola Pottery. I am here {times}. Reply to let me know what suits. George',
+  early: 'Hi {first}, George from Dimboola Pottery here. Early-bird places for {next} are open for past students. You did {class} ({made}). Book: {link}'
+};
+const msgLS = (k, d) => { try { return localStorage.getItem('dp' + k) || d; } catch (x) { return d; } };
+const msgSetLS = (k, v) => { try { localStorage.setItem('dp' + k, v); } catch (x) {} };
+function msgStore() { const m = DF.data.messages = DF.data.messages || {}; m.optOut = m.optOut || []; m.log = m.log || []; return m; }
+function msgDay(iso) {
+  if (!iso) return '';
+  const d = new Date(iso + 'T12:00:00'); if (isNaN(d)) return '';
+  const o = { day: 'numeric', month: 'short' }; if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+  return d.toLocaleDateString('en-AU', o);
+}
+function msgAgo(iso) { const d = Math.floor((Date.now() - Date.parse(iso)) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; }
+function msgLast(num, kind) { const L = msgStore().log.filter(x => x.num === num && x.kind === kind); return L.length ? L[L.length - 1] : null; }
+async function msgSent(kind, num) { msgStore().log.push({ num, at: new Date().toISOString(), kind }); await dfSave(false); setTimeout(renderMessages, 250); }
+async function msgUndo(kind, num) {
+  const L = msgStore().log; for (let i = L.length - 1; i >= 0; i--) if (L[i].num === num && L[i].kind === kind) { L.splice(i, 1); break; }
+  await dfSave(false); renderMessages();
+}
+function msgFill(t, r, x) {
+  return t.replace(/\{first\}/g, r.first).replace(/\{class\}/g, r.classes).replace(/\{made\}|\{date\}/g, r.made).replace(/\{n\}/g, r.nTxt || '')
+    .replace(/\{times\}/g, x.times || '{times}').replace(/\{next\}/g, x.next || '{next}').replace(/\{link\}/g, x.link || '{link}').replace(/[ \t]{2,}/g, ' ').trim();
+}
+const msgEnsureStop = t => /\bstop\b/i.test(t) ? t : t.replace(/\s+$/, '') + '\nReply STOP to opt out.';
+function msgMode(m) { MSG.mode = m; renderMessages(); }
+function msgSet(k, v) { msgSetLS(k, v); renderMessages(); }
+function msgSetFilter(v) { MSG.ebFilter = v; renderMessages(); }
+function msgSetFilterText(v) { MSG.ebText = v; renderMessages(); }
+function msgSel(el) { MSG.sel[el.dataset.k] = el.checked; }
+function msgSelAll(on) { document.querySelectorAll('#msgBody .msg-cb').forEach(c => { c.checked = on; MSG.sel[c.dataset.k] = on; }); }
+
+function msgCollectRecipients() {
+  const map = new Map(), out = [];
+  colGroups().forEach(g => {
+    const m = smsMobile(g.s.phone), key = m || ('x|' + g.key);
+    let r = map.get(key);
+    if (!r) { r = { key, mobile: m, first: (g.s.firstName || 'there').trim(), name: fullName(g.s) || 'Client', cls: [], dates: [], n: 0, booker: m ? null : smsBooker(g) }; map.set(key, r); out.push(r); }
+    if (g.c.name && !r.cls.includes(g.c.name)) r.cls.push(g.c.name);
+    const d = msgDay(g.c.data.date); if (d && !r.dates.includes(d)) r.dates.push(d);
+    r.n += g.items.length;
+  });
+  out.forEach(r => { r.classes = r.cls.join(' & '); r.made = r.dates.join(' & '); r.nTxt = r.n + ' pot' + (r.n !== 1 ? 's' : ''); r.sendTo = r.mobile || (r.booker ? smsMobile(r.booker.phone) : ''); });
+  return out;
+}
+function msgEarlyRecipients() {
+  const f = MSG.ebFilter, q = (MSG.ebText || '').trim().toLowerCase(), opt = new Set(msgStore().optOut.map(o => o.num));
+  const map = new Map(); let noMob = 0, opted = 0, guests = 0;
+  (DF.data.classes || []).forEach(c => {
+    const d = c.data || {};
+    if (f === 'courses' && (d.sessions || []).length < 2) return;
+    if (f === 'name' && !(c.name || '').toLowerCase().includes(q)) return;
+    const list = c.id === DF.curId ? students : (d.students || []);
+    list.forEach(s => {
+      const fn = (s.firstName || '').trim(); if (!fn || /^guest$/i.test(fn)) { guests++; return; }
+      const m = smsMobile(s.phone); if (!m) { noMob++; return; }
+      if (opt.has(m)) { opted++; return; }
+      let r = map.get(m); if (!r) { r = { key: m, mobile: m, sendTo: m, first: fn, name: fullName(s), last: null, count: 0 }; map.set(m, r); }
+      r.count++;
+      if (!r.last || String(d.date || '') > String(r.last.date || '')) { r.last = { name: c.name, date: d.date || '' }; r.first = fn; r.name = fullName(s); }
+    });
+  });
+  const out = [...map.values()]; out.forEach(r => { r.classes = r.last.name; r.made = msgDay(r.last.date); r.nTxt = ''; });
+  out.sort((a, b) => String(b.last.date).localeCompare(String(a.last.date)));
+  return { out, noMob, opted, guests };
+}
+async function msgOptAdd() {
+  const el = document.getElementById('msgOptIn'); if (!el) return;
+  const nums = el.value.split(/[,;\n]+/).map(x => smsMobile(x.trim())).filter(Boolean), st = msgStore();
+  let n = 0; nums.forEach(m => { if (!st.optOut.some(o => o.num === m)) { st.optOut.push({ num: m, at: new Date().toISOString().slice(0, 10) }); n++; } });
+  if (!nums.length) { toast('No valid mobile number found'); return; }
+  await dfSave(false); renderMessages(); toast(n + ' number' + (n !== 1 ? 's' : '') + ' added to Do not text');
+}
+async function msgOptRemove(num) { const st = msgStore(); st.optOut = st.optOut.filter(o => o.num !== num); await dfSave(false); renderMessages(); }
+function msgCsv() {
+  const rows = [...document.querySelectorAll('#msgBody .msg-cb:checked')].map(c => ({ num: c.dataset.num, text: c.dataset.text })).filter(r => r.num);
+  if (!rows.length) { toast('Tick some clients first'); return; }
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + ['Mobile,Message'].concat(rows.map(r => q(r.num) + ',' + q(r.text))).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'sms-batch-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
+  toast(rows.length + ' messages exported: keep the file in Dropbox and delete it after sending');
+}
+function msgRow(r, kind, text, recent) {
+  const k = kind + '|' + r.key, on = MSG.sel[k] !== undefined ? MSG.sel[k] : (!!r.sendTo && !recent);
+  const last = r.sendTo ? msgLast(r.sendTo, kind) : null;
+  const act = r.sendTo
+    ? `<a href="${e(smsLink(r.sendTo, text))}" onclick="msgSent('${kind}','${e(r.sendTo)}')">Text ${e(r.sendTo)}</a> · <a href="#" onclick="colCopy(this.dataset.t,'text message');return false;" data-t="${e(text)}">copy</a>`
+    : '<span style="color:var(--text-muted);">no mobile number: ask the booker or use email</span>';
+  return `<div class="fr-card" style="margin-bottom:8px;"><div style="padding:9px 12px;display:flex;gap:10px;align-items:flex-start;">
+    <input type="checkbox" class="msg-cb" data-k="${e(k)}" data-num="${e(r.sendTo || '')}" data-text="${e(text)}" ${on ? 'checked' : ''} ${r.sendTo ? '' : 'disabled'} onchange="msgSel(this)" style="margin-top:4px;">
+    <div style="flex:1;min-width:0;font-size:12px;"><div><b>${e(r.name)}</b> <span style="color:var(--text-muted);">· ${e(r.classes)}${r.made ? ' · ' + e(r.made) : ''}${r.count > 1 ? ' · ' + r.count + ' classes' : ''}${(!r.mobile && r.sendTo) ? ' · via booker ' + e(fullName(r.booker)) : ''}</span>
+      ${last ? `<span style="color:#8B5E3C;"> · texted ${e(msgAgo(last.at))} <a href="#" onclick="msgUndo('${kind}','${e(r.sendTo)}');return false;">undo</a></span>` : ''}</div>
+      <div style="margin:4px 0;white-space:pre-wrap;">${e(text)}</div><div>${act}</div></div></div></div>`;
+}
+function renderMessages() {
+  const w = document.getElementById('msgBody'); if (!w) return;
+  if (!DF.handle || !DF.data) { w.innerHTML = '<p style="font-size:12px;color:var(--text-muted);">Messages are built from the data file. Use <b>Open data file</b> at the top of the page first.</p>'; return; }
+  const st = msgStore(), times = msgLS('Times', ''), next = msgLS('Next', ''), link = msgLS('Link', '');
+  const early = MSG.mode === 'early', ctx = { times, next, link };
+  const inp = 'width:100%;max-width:640px;font:inherit;padding:6px;';
+  let h = `<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;"><button class="btn ${early ? 'btn-secondary' : 'btn-green'}" onclick="msgMode('collect')">Collection notice</button><button class="btn ${early ? 'btn-green' : 'btn-secondary'}" onclick="msgMode('early')">Early-bird notice</button></div>`;
+  let recs, kind, tpl, warn = [];
+  if (!early) {
+    kind = 'collect'; tpl = msgLS('TplCollect', MSG_DEF.collect); recs = msgCollectRecipients();
+    h += `<p style="font-size:12px;margin-bottom:8px;">Texts to everyone with pots marked <b>Ready to collect</b>. Write the wording once; each client's name, class, date made and pot count are filled in.</p>
+      <label style="font-size:11px;color:var(--text-muted);">When you are available (becomes {times})</label>
+      <textarea style="${inp}height:48px;" placeholder="e.g. Sat 12 Dec 10am–2pm or Tue 15 Dec 4–6pm" onchange="msgSet('Times',this.value)">${e(times)}</textarea>
+      <label style="font-size:11px;color:var(--text-muted);display:block;margin-top:8px;">Message ({first} {class} {made} {n} {times})</label>
+      <textarea style="${inp}height:70px;" onchange="msgSet('TplCollect',this.value)">${e(tpl)}</textarea>
+      <div style="font-size:11px;color:var(--text-muted);margin:4px 0 12px;"><a href="#" onclick="msgSet('TplCollect','');return false;">Reset wording</a></div>`;
+    if (/\{times\}/.test(tpl) && !times.trim()) warn.push('Fill in when you are available.');
+  } else {
+    kind = 'early'; tpl = msgLS('TplEarly', MSG_DEF.early);
+    const er = msgEarlyRecipients(); recs = er.out; recs._er = er;
+    h += `<p style="font-size:12px;margin-bottom:8px;">Early-bird texts to past clients, for example everyone who did a 7-week course. One text per mobile number, using their most recent class.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12px;margin-bottom:8px;">
+        <label>Who: <select onchange="msgSetFilter(this.value)"><option value="courses" ${MSG.ebFilter === 'courses' ? 'selected' : ''}>People who did a term course (several sessions)</option><option value="all" ${MSG.ebFilter === 'all' ? 'selected' : ''}>Every past class</option><option value="name" ${MSG.ebFilter === 'name' ? 'selected' : ''}>Class name contains…</option></select></label>
+        ${MSG.ebFilter === 'name' ? `<input value="${e(MSG.ebText)}" placeholder="e.g. Wheel" onchange="msgSetFilterText(this.value)">` : ''}</div>
+      <label style="font-size:11px;color:var(--text-muted);">About the new class (becomes {next}), e.g. “the Feb 2027 wheel term”</label>
+      <input style="${inp}" value="${e(next)}" onchange="msgSet('Next',this.value)">
+      <label style="font-size:11px;color:var(--text-muted);display:block;margin-top:8px;">Booking link (becomes {link})</label>
+      <input style="${inp}" value="${e(link)}" onchange="msgSet('Link',this.value)">
+      <label style="font-size:11px;color:var(--text-muted);display:block;margin-top:8px;">Message ({first} {class} {made} {next} {link})</label>
+      <textarea style="${inp}height:70px;" onchange="msgSet('TplEarly',this.value)">${e(tpl)}</textarea>
+      <div style="font-size:11px;color:var(--text-muted);margin:4px 0 8px;"><a href="#" onclick="msgSet('TplEarly','');return false;">Reset wording</a></div>
+      <div style="font-size:11px;background:#fbf3e4;border:1px solid #e6d3a8;padding:8px 10px;max-width:640px;margin-bottom:12px;line-height:1.6;"><b>Marketing texts and the Spam Act.</b> You need the person's consent (express is best; an existing relationship can count as inferred consent but is weaker), your business name in the message, and an opt-out you honour within 5 working days. The app adds “Reply STOP to opt out.” automatically. It cannot read replies, so add anyone who replies STOP under <b>Do not text</b> below.</div>`;
+    if (/\{next\}/.test(tpl) && !next.trim()) warn.push('Fill in the new class (next).');
+    if (/\{link\}/.test(tpl) && !link.trim()) warn.push('Fill in the booking link.');
+    if (!/dimboola pottery/i.test(tpl)) warn.push('The message should name Dimboola Pottery.');
+  }
+  if (warn.length) h += `<div style="color:#c0392b;font-size:12px;margin-bottom:10px;">⚠ ${e(warn.join(' '))}</div>`;
+  if (!recs.length) {
+    h += '<p style="font-size:12px;color:var(--text-muted);">' + (early ? 'No clients match this filter.' : 'Nothing is ready to collect. Pots appear here when a glaze firing is unloaded or a pot is set to Ready.') + '</p>';
+  } else {
+    const withMob = recs.filter(r => r.sendTo).length;
+    h += `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;"><span><b>${recs.length}</b> client${recs.length !== 1 ? 's' : ''}, <b>${withMob}</b> with a mobile</span>
+      <button class="btn btn-secondary" onclick="msgSelAll(true)">Tick all</button><button class="btn btn-secondary" onclick="msgSelAll(false)">Tick none</button>
+      ${early ? '<button class="btn btn-secondary" onclick="msgCsv()">↓ Ticked as CSV for a bulk SMS service</button>' : ''}</div>`;
+    if (early) { const er = recs._er; h += `<div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">Left out: ${er.noMob} class places with no valid mobile, ${er.guests} guests with no name, ${er.opted} on Do not text. Anyone texted in the last 30 days starts unticked.</div>`; }
+    h += recs.map(r => {
+      const text = early ? msgEnsureStop(msgFill(tpl, r, ctx)) : msgFill(tpl, r, ctx);
+      const lg = r.sendTo ? msgLast(r.sendTo, kind) : null;
+      const recent = lg && (Date.now() - Date.parse(lg.at)) / 864e5 < (early ? 30 : 3);
+      return msgRow(r, kind, text, recent);
+    }).join('');
+  }
+  if (early) {
+    h += `<h4 style="margin:18px 0 6px;font-size:13px;">Do not text (${st.optOut.length})</h4>
+      <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">Add mobile numbers of anyone who replies STOP or asks not to be texted. They are skipped in early-bird lists.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;"><input id="msgOptIn" placeholder="0417 000 000, 0418 …" style="min-width:260px;"><button class="btn btn-secondary" onclick="msgOptAdd()">Add</button></div>
+      <div style="font-size:12px;margin-top:8px;">${st.optOut.map(o => `<span style="display:inline-block;margin:2px 10px 2px 0;">${e(o.num)} <span style="color:var(--text-muted);">${e(o.at || '')}</span> <a href="#" onclick="msgOptRemove('${e(o.num)}');return false;">remove</a></span>`).join('') || '<span style="color:var(--text-muted);">nobody yet</span>'}</div>`;
+  }
+  w.innerHTML = h;
 }
 
 // HTML EXPORT

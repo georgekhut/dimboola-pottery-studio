@@ -272,6 +272,13 @@
   .df-dot { width: 8px; height: 8px; border-radius: 50%; background: #b8a58f; flex-shrink: 0; }
   .df-dot.ok { background: #3f7d4e; } .df-dot.warn { background: #c8892b; } .df-dot.bad { background: #c0392b; }
   .df-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .help-ov { position:fixed; inset:0; background:rgba(26,20,16,.45); z-index:9998; display:flex; align-items:flex-start; justify-content:center; padding:5vh 16px; overflow:auto; }
+  .help-box { background:#fcfaf6; border:1px solid var(--border); max-width:720px; width:100%; padding:22px 26px 26px; font-size:12.5px; line-height:1.75; box-shadow:0 12px 40px rgba(0,0,0,.25); }
+  .help-box h2 { font-family:'Petrona',Georgia,serif; font-weight:500; font-size:24px; margin:0 0 4px; }
+  .help-box h3 { font-family:'Petrona',Georgia,serif; font-weight:500; font-size:16px; margin:18px 0 4px; }
+  .help-box ol, .help-box ul { margin:4px 0 4px 20px; padding:0; } .help-box li { margin-bottom:3px; }
+  .help-box .warn { border-left:3px solid #c0392b; padding:4px 10px; background:rgba(192,57,43,.06); margin:8px 0; }
+  .help-box code { font-family:'IBM Plex Mono',monospace; font-size:11.5px; background:rgba(0,0,0,.05); padding:0 4px; }
   .df-hint { display:block; margin-top:3px; font-size:11px; font-weight:400; letter-spacing:0; color:var(--text-muted); }
   .df-bar .btn { padding: 5px 10px; font-size: 10px; }
   .df-bar select { font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 5px 8px; max-width: 320px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 1px; }
@@ -2984,6 +2991,30 @@ window.addEventListener('DOMContentLoaded', async () => {
   dfRender();
 });
 
+// ── Help: moving to another computer ─────────────────────────────────────
+function dfHelp() {
+  const old = document.getElementById('helpOv'); if (old) old.remove();
+  const ov = document.createElement('div'); ov.className = 'help-ov'; ov.id = 'helpOv';
+  ov.onclick = ev => { if (ev.target === ov) ov.remove(); };
+  ov.innerHTML = '<div class="help-box"><h2>Moving to another computer</h2><div style="color:var(--text-muted);">Use this if your MacBook Air is lost, broken or unavailable. Everything you need is in Dropbox and online — nothing depends on the laptop.</div>' +
+  '<h3>What you need</h3><ul><li><b>Google Chrome or Microsoft Edge.</b> Safari and Firefox cannot save to a data file.</li><li>Your <b>Dropbox login</b> (the file is <code>' + e(DF_HOME.file) + '</code> in ' + e(DF_HOME.where) + ').</li><li>An internet connection (the app itself, and the Excel import/export, load from the web).</li></ul>' +
+  '<h3>Steps</h3><ol>' +
+  '<li><b>Open the app.</b> In Chrome go to <code>https://georgekhut.github.io/dimboola-pottery-studio/</code> — nothing to install.</li>' +
+  '<li><b>Get the data file.</b> Best: install the Dropbox desktop app, sign in and wait until <code>' + e(DF_HOME.file) + '</code> appears in ' + e(DF_HOME.where) + ' with a green tick. No Dropbox app? Sign in at dropbox.com, open that folder, download the file, and keep it somewhere safe (changes will then NOT sync back to Dropbox until you put the file back in the folder).</li>' +
+  '<li><b>Connect it.</b> In the app press <b>Open data file</b>, choose <code>' + e(DF_HOME.file) + '</code>, and press <b>Edit files</b>/<b>Allow</b> when Chrome asks. The bar should turn green: “' + e(DF_HOME.file) + ' · connected”.</li>' +
+  '<li><b>Check it.</b> Open the <b>⑦ Calendar</b> tab and confirm your classes are all there, and search a client you know.</li>' +
+  '<li><b>Printers.</b> Install the Brother QL-820NWB driver (labels) and the printer for A4/A3. In Chrome’s print window use <b>Landscape</b> for 100×62 labels, margins <b>None</b>, scale <b>100</b>. Fonts are built into the app — nothing to install.</li></ol>' +
+  '<h3>If something looks wrong</h3><ul>' +
+  '<li><b>Old or damaged data file:</b> at dropbox.com click the file → <b>Version history</b> → restore an earlier version. Dropbox keeps older versions for a while.</li>' +
+  '<li><b>A file called “… conflicted copy …” appears:</b> Dropbox saw two versions at once. Don’t open it by habit — open both in turn and keep the one with the most recent classes; delete the other.</li>' +
+  '<li><b>“NOT SAVED · file was changed outside this window”:</b> choose <b>Reload from file</b> (safe) unless you know your window has the newer work.</li></ul>' +
+  '<div class="warn"><b>One computer at a time.</b> Do not have the data file open in the app on two computers at once, and wait for Dropbox to show “Up to date” before switching computers.</div>' +
+  '<h3>Good habits</h3><ul><li>Press <b>Backup copy</b> every month or so and keep the copy outside the main folder.</li><li>The data file holds client names, emails and phone numbers: on a borrowed or shared computer, sign out of Dropbox and delete the downloaded file when finished.</li><li>Acuity, Zoho and the website are online and are not affected by changing computers.</li></ul>' +
+  '<div style="margin-top:16px;"><button class="btn btn-secondary" onclick="document.getElementById(\'helpOv\').remove()">Close</button></div></div>';
+  document.body.appendChild(ov);
+}
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { const o = document.getElementById('helpOv'); if (o) o.remove(); } });
+
 function dfRender() {
   const bar = document.getElementById('dfBar'); if (!bar) return;
   const dot = document.getElementById('dfDot'), st = document.getElementById('dfStatus'), ac = document.getElementById('dfActions');
@@ -2995,7 +3026,7 @@ function dfRender() {
   }
   if (!DF.handle) {
     dot.className = 'df-dot warn';
-    st.innerHTML = '<b>No data file connected. Your work is not being saved.</b><span class="df-hint">Open <b>' + e(DF_HOME.file) + '</b> — in ' + e(DF_HOME.where) + '. <span style="opacity:.8;">Not a “-TEST” or “backup” copy.</span></span>';
+    st.innerHTML = '<b>No data file connected. Your work is not being saved.</b><span class="df-hint">Open <b>' + e(DF_HOME.file) + '</b> — in ' + e(DF_HOME.where) + '. <span style="opacity:.8;">Not a “-TEST” or “backup” copy.</span> <a href="#" onclick="dfHelp();return false;" style="color:inherit;">Using a different computer?</a></span>';
     ac.innerHTML = (DF.last ? B('primary', 'dfReconnectLast()', 'Reopen ' + e(DF.last.name)) : '') + B(DF.last ? 'secondary' : 'primary', 'dfOpen()', 'Open data file') + B('secondary', 'dfCreate()', 'Create new data file');
     return;
   }
@@ -3012,7 +3043,7 @@ function dfRender() {
     return '<option value="' + e(c.id) + '"' + (c.id === DF.curId ? ' selected' : '') + '>' + e(c.name) + (c.data && c.data.date ? ' · ' + e(c.data.date) : '') + n + '</option>';
   }).join('');
   ac.innerHTML = extra + '<select onchange="if(this.value)dfSwitch(this.value)" title="Classes in this data file">' + opts + '</select>' +
-    B('secondary', 'dfNewClass()', 'New class') + B('ghost', 'dfBackup()', 'Backup copy') + B('ghost', 'dfRemoveClass()', 'Remove class') + B('ghost', 'dfOpen()', 'Other file…');
+    B('secondary', 'dfNewClass()', 'New class') + B('ghost', 'dfBackup()', 'Backup copy') + B('ghost', 'dfRemoveClass()', 'Remove class') + B('ghost', 'dfOpen()', 'Other file…') + B('ghost', 'dfHelp()', 'Help');
 }
 
 // ════════════════════════════════════════

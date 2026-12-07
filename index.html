@@ -392,6 +392,7 @@
         <button class="btn btn-ghost" onclick="toggleBox('boxNames')">↓ Paste Names</button>
         <button class="btn btn-ghost" onclick="toggleBox('boxClientJobs')">↓ Import from Client Jobs Excel</button>
         <button class="btn btn-ghost" onclick="toggleBox('boxAcuityCsv')">↓ Import Acuity export (.csv)</button>
+        <button class="btn btn-ghost" onclick="toggleBox('boxAcuitySync')">↓ Sync new bookings from Acuity</button>
       </div>
 
       <!-- OUTLOOK IMPORT -->
@@ -495,6 +496,29 @@
         <div style="display:flex;gap:9px;flex-wrap:wrap;">
           <button class="btn btn-primary" id="aciImportBtn" onclick="aciImport()" style="display:none;">↑ Import This Class</button>
           <button class="btn btn-secondary" onclick="aciReset();toggleBox('boxAcuityCsv')">Cancel</button>
+        </div>
+      </div>
+
+      <!-- ACUITY SYNC FILE (acuity-sync.json, written by the sync script on the Mac) -->
+      <div class="import-box" id="boxAcuitySync" style="display:none;">
+        <div class="section-label" style="margin-bottom:10px;">Sync new bookings from Acuity</div>
+        <p class="cji-hint">
+          The sync script on this Mac saves your Acuity bookings to <code>acuity-sync.json</code> in the Workshop Manager app folder (Dropbox). Choose that file here: the list shows the classes that are <strong>not in the data file yet</strong>. Tick the ones to add and import.<br>
+          <strong>No sync script? Use Acuity's own export instead:</strong> in Acuity go to Reports → Import/Export and export appointments (tick “Include canceled appointments”). Choose the downloaded <code>.csv</code> here. To get friends' names, also export once with the “Bringing a friend” form ticked and choose <strong>both</strong> .csv files together (hold ⌘ to pick two): they are merged by appointment ID.<br>
+          Classes already in the file are skipped and nothing already in the file is changed, so it is safe to run as often as you like. Cancelled bookings are never imported; if one is still on a roll it is listed for you to remove by hand. Anything that looks like a test booking starts unticked.
+        </p>
+        <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:10px;">
+          <button class="btn btn-primary" onclick="acsChoose()">Choose Acuity export (.csv) or sync file…</button>
+          <button class="btn btn-secondary" onclick="acsReset();toggleBox('boxAcuitySync')">Close</button>
+        </div>
+        <div class="cji-preview" id="acsPreview">
+          <div class="cji-preview-title" id="acsTitle">Review before importing</div>
+          <div id="acsRows"></div>
+          <div id="acsNotes"></div>
+          <div class="cji-status" id="acsStatus"></div>
+        </div>
+        <div style="display:flex;gap:9px;flex-wrap:wrap;">
+          <button class="btn btn-primary" id="acsImportBtn" onclick="acsImport()" style="display:none;">↑ Import ticked classes</button>
         </div>
       </div>
     </div>
@@ -1094,7 +1118,7 @@ function renderPotsList(w) {
 // IMPORT: OUTLOOK / ACUITY
 // ════════════════════════════════════════
 function toggleBox(id) {
-  const ids=['boxOutlook','boxNames','boxClientJobs','boxAcuityCsv'];
+  const ids=['boxOutlook','boxNames','boxClientJobs','boxAcuityCsv','boxAcuitySync'];
   ids.forEach(i=>{ const el=document.getElementById(i); if(i===id)el.style.display=el.style.display==='none'?'block':'none'; else el.style.display='none'; });
 }
 
@@ -2135,6 +2159,169 @@ function xlsxToClassData(wb) {
     time: String(sm['Time'] || '').trim(), sessions: [], uid: list.length + 1, students: list };
   return { data, pots, renamed };
 }
+
+// ════════════════════════════════════════
+// SYNC NEW BOOKINGS FROM ACUITY
+// acuity-sync.json is written by tools/acuity-sync/acuity_sync.py (scheduled on the Mac).
+// It is turned into the same rows as the Acuity .csv export and run through aciBuild(), so the
+// seat, friend/Guest, phone, postcode and course rules are exactly those of the CSV importer.
+// Only classes with NO Acuity ID already in the data file are offered; nothing existing is changed.
+// ════════════════════════════════════════
+let acs = null;   // { items:[{g, on, test}], when } for the file on screen
+
+function acsStatus(msg, type) {
+  const el = document.getElementById('acsStatus');
+  el.textContent = msg;
+  el.style.color = type === 'error' ? '#c0392b' : type === 'warn' ? '#9a6b00' : 'var(--glaze-green)';
+  document.getElementById('acsPreview').classList.add('visible');
+}
+function acsReset() {
+  acs = null;
+  ['acsRows', 'acsNotes'].forEach(i => { document.getElementById(i).innerHTML = ''; });
+  document.getElementById('acsStatus').textContent = '';
+  document.getElementById('acsPreview').classList.remove('visible');
+  document.getElementById('acsImportBtn').style.display = 'none';
+}
+
+async function acsChoose() {
+  if (!DF.handle || !DF.data) { acsStatus('⚠ Open the data file first (buttons at the top of the page).', 'error'); return; }
+  try {
+    const hs = await window.showOpenFilePicker({ id: 'dimboola-sync', multiple: true,
+      types: [{ description: 'Acuity export (.csv) or sync file (.json)', accept: { 'text/csv': ['.csv'], 'application/json': ['.json'] } }], startIn: DF.handle });
+    await acsLoadFiles(await Promise.all(hs.map(h => h.getFile())));
+  } catch (e) { if (e && e.name !== 'AbortError') acsStatus('⚠ Could not read that file: ' + ((e && e.message) || e), 'error'); }
+}
+async function acsLoadFiles(files) {
+  const csvs = [], jsons = [];
+  for (const f of files) {
+    const t = await f.text();
+    if (/\.json$/i.test(f.name)) jsons.push(JSON.parse(t)); else csvs.push({ name: f.name, rows: aciParseCsv(t), mod: f.lastModified });
+  }
+  if (jsons.length === 1 && !csvs.length) { acsLoad(jsons[0]); return; }
+  if (jsons.length) { acsStatus('⚠ Choose either one sync .json file, or one or more Acuity .csv exports — not a mix.', 'error'); return; }
+  acsLoadCsv(csvs);
+}
+// One or more Acuity CSV exports → merged by Appointment ID (so the main export and the friend-form export combine)
+function acsLoadCsv(csvs) {
+  acsReset();
+  const cols = [], byId = new Map(); let used = 0;
+  for (const c of csvs) {
+    if (c.rows.length < 2) continue;
+    const H = c.rows[0].map(h => aciDecode(h));
+    const idc = H.findIndex(h => /^appointment id$/i.test(h));
+    if (idc < 0) { acsStatus('⚠ ' + c.name + ' has no “Appointment ID” column, so it cannot be matched to the data file. Is it the Acuity appointment export?', 'error'); return; }
+    H.forEach(h => { if (h && cols.indexOf(h) < 0) cols.push(h); });
+    used++;
+    c.rows.slice(1).forEach(r => {
+      const o = {}; H.forEach((h, i) => { if (h) o[h] = r[i] == null ? '' : String(r[i]); });
+      const id = String(o[H[idc]]).trim(); if (!id) return;
+      const cur = byId.get(id);
+      if (!cur) byId.set(id, o); else Object.keys(o).forEach(k => { if (String(cur[k] || '') === '' && o[k] !== '') cur[k] = o[k]; });
+    });
+  }
+  if (!used) { acsStatus('⚠ That file is empty or has no appointments.', 'error'); return; }
+  const cc = cols.findIndex(h => /^canceled$/i.test(h));
+  const all = [...byId.values()];
+  const gone = new Set(cc < 0 ? [] : all.filter(o => String(o[cols[cc]] || '').trim()).map(o => String(o[cols.find(h => /^appointment id$/i.test(h))]).trim()));
+  const idName = cols.find(h => /^appointment id$/i.test(h));
+  const rows = [cols].concat(all.map(o => cols.map(h => o[h] || '')));
+  const newest = Math.max.apply(null, csvs.map(c => c.mod || 0));
+  const when = 'Read ' + all.length + ' appointment' + (all.length !== 1 ? 's' : '') + ' from ' + used + ' export file' + (used !== 1 ? 's' : '') + (newest ? ' (downloaded ' + new Date(newest).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ')' : '') + '. '
+    + (cc < 0 ? '⚠ No “Canceled” column: tick “Include canceled appointments” in Acuity if you want cancellations checked. ' : '');
+  acsRun(rows, gone, when, null);
+}
+
+// IDs of every Acuity booking already on a roll (saved classes plus the one open on screen)
+function acsHaveIds() {
+  const have = new Set();
+  const add = st => [st.acuityId].concat(st.acuityIds || []).forEach(i => { if (i) have.add(String(i)); });
+  ((DF.data && DF.data.classes) || []).forEach(c => ((c.data && c.data.students) || []).forEach(add));
+  (typeof students !== 'undefined' ? students : []).forEach(add);
+  return have;
+}
+
+function acsLoad(doc) {
+  acsReset();
+  if (!doc || doc.format !== 'dimboola-acuity-sync' || !Array.isArray(doc.appointments)) { acsStatus('⚠ That is not an acuity-sync.json file.', 'error'); return; }
+  const appts = doc.appointments;
+  const qs = [];
+  appts.forEach(a => Object.keys(a.forms || {}).forEach(k => { if (qs.indexOf(k) < 0) qs.push(k); }));
+  const head = ['Start Time', 'End Time', 'First Name', 'Last Name', 'Phone', 'Email', 'Type', 'Certificate Code', 'Appointment ID'].concat(qs);
+  const live = appts.filter(a => !a.canceled);
+  const rows = [head].concat(live.map(a => [a.start, a.end, a.firstName, a.lastName, a.phone, a.email, a.type, a.certificate || '', a.id].concat(qs.map(k => (a.forms || {})[k] || ''))));
+  const gone = new Set(appts.filter(a => a.canceled).map(a => String(a.id)));
+  const made = doc.generatedAt ? new Date(doc.generatedAt) : null;
+  acsRun(rows, gone, made ? 'Sync file written ' + made.toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '. ' : '', made);
+}
+function acsRun(rows, gone, whenText, made) {
+  const res = aciBuild(rows);
+  if (res.error) { acsStatus('⚠ ' + res.error, 'error'); return; }
+  const have = acsHaveIds();
+  const isTest = g => g.seats.some(s => /(^|[^a-z])test([^a-z]|$)|mctest/i.test(s.firstName + ' ' + s.lastName + ' ' + String(s.email).split('@')[0]));
+  const slot = new Map();   // date|start time → name of a class already in the file (catches hand-typed rows that carry no Acuity ID)
+  const tkey = x => String(x || '').split(/[–-]/)[0].toLowerCase().replace(/\s+/g, '');
+  ((DF.data && DF.data.classes) || []).forEach(c => { if (c.data && c.data.date) slot.set(c.data.date + '|' + tkey(c.data.time), c.name); });
+  const clash = g => slot.get(g.iso + '|' + tkey(g.start)) || '';
+  const items = [], partly = []; let already = 0;
+  res.groups.filter(g => g.series || !g.inSeries).forEach(g => {
+    const ids = g.seats.flatMap(s => s.acuityIds);
+    const inFile = ids.filter(i => have.has(String(i))).length;
+    if (inFile === ids.length) already++;
+    else if (inFile) partly.push(g);
+    else { const t = isTest(g), d = clash(g); items.push({ g, on: !t && !d, test: t, dup: d }); }
+  });
+  // cancelled in Acuity but still on a roll
+  const stale = [];
+  ((DF.data && DF.data.classes) || []).forEach(c => ((c.data && c.data.students) || []).forEach(st => {
+    if ([st.acuityId].concat(st.acuityIds || []).some(i => i && gone.has(String(i)))) stale.push((c.data.date || '') + ' ' + c.name + ': ' + (st.firstName + ' ' + st.lastName).trim());
+  }));
+  acs = { items };
+  const rowsEl = document.getElementById('acsRows');
+  const label = g => (g.series ? 'COURSE · ' + g.nice + ' · ' + g.sessions.length + ' sessions' : g.nice + ' ' + g.start) + ' — ' + g.name + ' (' + g.seats.length + ' seat' + (g.seats.length !== 1 ? 's' : '') + ')';
+  items.forEach((it, i) => {
+    const row = document.createElement('label'); row.className = 'cji-row'; row.style.cursor = 'pointer';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = it.on; cb.style.marginRight = '8px';
+    cb.onchange = () => { it.on = cb.checked; acsCount(); };
+    const t = document.createElement('span'); t.textContent = label(it.g) + (it.test ? '  ⚠ looks like a test booking' : '') + (it.dup ? '  ⚠ a class is already in the file at this date and time (“' + it.dup + '”) — tick only if it is a different class' : '');
+    row.appendChild(cb); row.appendChild(t); rowsEl.appendChild(row);
+  });
+  const notes = document.getElementById('acsNotes');
+  const note = (title, list) => { if (!list.length) return; const d = document.createElement('div'); d.style.cssText = 'font-size:12px;margin-top:10px;color:var(--text-muted);'; d.textContent = title + ' ' + list.slice(0, 12).join('; ') + (list.length > 12 ? '; …and ' + (list.length - 12) + ' more' : ''); notes.appendChild(d); };
+  note('⚠ Partly in the file already, not offered (add by hand or ask Claude):', partly.map(label));
+  note('⚠ Cancelled in Acuity but still on a roll (remove by hand in Class Roll):', stale);
+  document.getElementById('acsTitle').textContent = items.length ? 'Classes not in the data file yet — tick the ones to add' : 'Nothing new to add';
+  const age = made ? (Date.now() - made.getTime()) / 36e5 : null;
+  acs.when = whenText + already + ' class' + (already !== 1 ? 'es' : '') + ' already in the file.';
+  acs.stale = age != null && age > 36;
+  acsCount();
+}
+function acsCount() {
+  const n = acs.items.filter(i => i.on).length;
+  acsStatus(acs.when + (acs.stale ? ' ⚠ The file is more than a day and a half old — check the scheduled sync is running.' : '') + (acs.items.length ? ' ' + n + ' of ' + acs.items.length + ' new class' + (acs.items.length !== 1 ? 'es' : '') + ' ticked.' : ''), acs.stale ? 'warn' : 'ok');
+  const b = document.getElementById('acsImportBtn'); b.style.display = acs.items.length ? '' : 'none'; b.disabled = !n;
+  b.textContent = '↑ Import ' + n + ' ticked class' + (n !== 1 ? 'es' : '');
+}
+
+async function acsImport() {
+  if (!acs || !DF.handle || !DF.data) return;
+  if (DF.state !== 'ok') { acsStatus('⚠ The data file is not saving right now (' + (DF.msg || DF.state) + '). Fix that first, then try again.', 'error'); return; }
+  const have = acsHaveIds(); let classes = 0, seats = 0, skipped = 0;
+  acs.items.filter(i => i.on).forEach(({ g }) => {
+    if (g.seats.some(s => s.acuityIds.some(i => have.has(String(i))))) { skipped++; return; }     // appeared since the list was made
+    const sts = g.seats.map((x, i) => ({ id: i + 1, no: i + 1, potSeq: 0, firstName: x.firstName, lastName: x.lastName, phone: x.phone, email: x.email,
+      postcode: x.postcode, note: '', source: 'acuity', acuityId: x.acuityId, acuityIds: x.acuityIds.slice(), certCode: x.certCode, pots: [] }));
+    const data = { className: g.name, studioName: 'Dimboola Pottery Classes', date: g.iso, time: g.end ? g.start + ' – ' + g.end : g.start,
+      sessions: g.series ? g.sessions.slice() : [], uid: sts.length + 1, students: sts };
+    DF.data.classes.push({ id: dfNewId(), name: g.name, updatedAt: g.iso + 'T12:00:00.000Z', data });
+    classes++; seats += sts.length;
+  });
+  if (classes) { await dfSave(false); dfRender(); if (typeof renderCalendar === 'function') renderCalendar(); }
+  const saved = DF.state === 'ok';
+  acsReset();
+  acsStatus((classes ? (saved ? '✓ Added ' : '⚠ Added in the app but NOT saved yet: ') + classes + ' class' + (classes !== 1 ? 'es' : '') + ' (' + seats + ' seats).' : 'Nothing was added.') + (skipped ? ' ' + skipped + ' skipped (already in the file).' : ''), classes && saved ? 'ok' : 'warn');
+  if (classes) toast('Imported ' + classes + ' new class' + (classes !== 1 ? 'es' : '') + ' from Acuity');
+}
+
 async function importPastClasses(input) {
   const st = document.getElementById('pastStatus'), files = [...input.files];
   const say = (t, bad) => { st.textContent = t; st.style.color = bad ? '#c0392b' : 'var(--text-muted)'; };
@@ -2194,7 +2381,7 @@ async function importClassJson(input) {
 // ══════════════════════════════════════════════
 const MSG = { mode: 'collect', ebFilter: 'courses', ebText: '', sel: {} };
 const MSG_DEF = {
-  collect: 'Hi {first}, your {class} pottery ({n}, made {made}) is ready to collect from Dimboola Pottery. I am here {times}. Reply to let me know what suits. George',
+  collect: 'Hi {first}, your pots from {made} are ready to collect at Dimboola Pottery. I\'m here {times}. Reply with a time that suits. George',
   early: 'Hi {first}, George from Dimboola Pottery here. Early-bird places for {next} are open for past students. You did {class} ({made}). Book: {link}'
 };
 const msgLS = (k, d) => { try { return localStorage.getItem('dp' + k) || d; } catch (x) { return d; } };
@@ -2276,6 +2463,21 @@ function msgCsv() {
   a.download = 'sms-batch-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
   toast(rows.length + ' messages exported: keep the file in Dropbox and delete it after sending');
 }
+
+// SMS length: GSM-7 text allows 160 characters in one message (153 per part if it needs several); any other character (– “ ” emoji…) forces 70 (67 per part).
+const GSM_BASIC = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ ÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+const GSM_EXT = '^{}\\[~]|€';
+function smsInfo(t) {
+  let len = 0; const odd = [];
+  for (const ch of t) { if (GSM_BASIC.includes(ch)) len += 1; else if (GSM_EXT.includes(ch)) len += 2; else { odd.push(ch); } }
+  if (!odd.length) return { len, parts: len <= 160 ? 1 : Math.ceil(len / 153), unicode: false, odd };
+  const u = t.length; return { len: u, parts: u <= 70 ? 1 : Math.ceil(u / 67), unicode: true, odd: [...new Set(odd)] };
+}
+function smsCount(t) {
+  const i = smsInfo(t);
+  if (i.unicode) return `<span style="color:#c0392b;">${i.len} chars · ${i.parts} SMS: “${e(i.odd.join(' '))}” forces the 70-character limit. Use plain - and ' marks.</span>`;
+  return `<span style="color:${i.parts === 1 ? '#4A6741' : '#c0392b'};">${i.len} chars · ${i.parts} SMS${i.parts > 1 ? ' (over 160)' : ''}</span>`;
+}
 function msgRow(r, kind, text, recent) {
   const k = kind + '|' + r.key, on = MSG.sel[k] !== undefined ? MSG.sel[k] : (!!r.sendTo && !recent);
   const last = r.sendTo ? msgLast(r.sendTo, kind) : null;
@@ -2286,7 +2488,7 @@ function msgRow(r, kind, text, recent) {
     <input type="checkbox" class="msg-cb" data-k="${e(k)}" data-num="${e(r.sendTo || '')}" data-text="${e(text)}" ${on ? 'checked' : ''} ${r.sendTo ? '' : 'disabled'} onchange="msgSel(this)" style="margin-top:4px;">
     <div style="flex:1;min-width:0;font-size:12px;"><div><b>${e(r.name)}</b> <span style="color:var(--text-muted);">· ${e(r.classes)}${r.made ? ' · ' + e(r.made) : ''}${r.count > 1 ? ' · ' + r.count + ' classes' : ''}${(!r.mobile && r.sendTo) ? ' · via booker ' + e(fullName(r.booker)) : ''}</span>
       ${last ? `<span style="color:#8B5E3C;"> · texted ${e(msgAgo(last.at))} <a href="#" onclick="msgUndo('${kind}','${e(r.sendTo)}');return false;">undo</a></span>` : ''}</div>
-      <div style="margin:4px 0;white-space:pre-wrap;">${e(text)}</div><div>${act}</div></div></div></div>`;
+      <div style="margin:4px 0;white-space:pre-wrap;">${e(text)}</div><div style="font-size:11px;margin-bottom:3px;">${smsCount(text)}</div><div>${act}</div></div></div></div>`;
 }
 function renderMessages() {
   const w = document.getElementById('msgBody'); if (!w) return;
@@ -2301,7 +2503,7 @@ function renderMessages() {
     h += `<p style="font-size:12px;margin-bottom:8px;">Texts to everyone with pots marked <b>Ready to collect</b>. Write the wording once; each client's name, class, date made and pot count are filled in.</p>
       <label style="font-size:11px;color:var(--text-muted);">When you are available (becomes {times})</label>
       <textarea style="${inp}height:48px;" placeholder="e.g. Sat 12 Dec 10am–2pm or Tue 15 Dec 4–6pm" onchange="msgSet('Times',this.value)">${e(times)}</textarea>
-      <label style="font-size:11px;color:var(--text-muted);display:block;margin-top:8px;">Message ({first} {class} {made} {n} {times})</label>
+      <label style="font-size:11px;color:var(--text-muted);display:block;margin-top:8px;">Message ({first} {made} {times}; also {class} and {n} = pot count). Keep it to 160 characters and use plain - and ' marks</label>
       <textarea style="${inp}height:70px;" onchange="msgSet('TplCollect',this.value)">${e(tpl)}</textarea>
       <div style="font-size:11px;color:var(--text-muted);margin:4px 0 12px;"><a href="#" onclick="msgSet('TplCollect','');return false;">Reset wording</a></div>`;
     if (/\{times\}/.test(tpl) && !times.trim()) warn.push('Fill in when you are available.');
@@ -2329,7 +2531,8 @@ function renderMessages() {
     h += '<p style="font-size:12px;color:var(--text-muted);">' + (early ? 'No clients match this filter.' : 'Nothing is ready to collect. Pots appear here when a glaze firing is unloaded or a pot is set to Ready.') + '</p>';
   } else {
     const withMob = recs.filter(r => r.sendTo).length;
-    h += `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;"><span><b>${recs.length}</b> client${recs.length !== 1 ? 's' : ''}, <b>${withMob}</b> with a mobile</span>
+    const over = recs.filter(r => r.sendTo && smsInfo(early ? msgEnsureStop(msgFill(tpl, r, ctx)) : msgFill(tpl, r, ctx)).parts > 1).length;
+    h += `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;"><span><b>${recs.length}</b> client${recs.length !== 1 ? 's' : ''}, <b>${withMob}</b> with a mobile</span>${over ? `<span style="color:#c0392b;">· ${over} message${over !== 1 ? 's' : ''} longer than one SMS</span>` : '<span style="color:#4A6741;">· all fit in one SMS</span>'}
       <button class="btn btn-secondary" onclick="msgSelAll(true)">Tick all</button><button class="btn btn-secondary" onclick="msgSelAll(false)">Tick none</button>
       ${early ? '<button class="btn btn-secondary" onclick="msgCsv()">↓ Ticked as CSV for a bulk SMS service</button>' : ''}</div>`;
     if (early) { const er = recs._er; h += `<div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">Left out: ${er.noMob} class places with no valid mobile, ${er.guests} guests with no name, ${er.opted} on Do not text. Anyone texted in the last 30 days starts unticked.</div>`; }
@@ -2760,7 +2963,7 @@ function aciBuild(rows) {
     start: find(/^start time/), end: find(/^end time/), first: find(/^first name$/), last: find(/^last name$/),
     phone: find(/^phone$/), email: find(/^email$/), type: find(/^type$/), cert: find(/^certificate code/),
     id: find(/^appointment id$/), pc: find(/post.?code/), needs: find(/anything we should know/),
-    fname: find(/^friend.{0,3}s name/), femail: find(/^friend.{0,3}s email/), fmob: find(/^friend.{0,3}s mobile/)
+    canceled: find(/^canceled$/), fname: find(/^friend.{0,3}s name/), femail: find(/^friend.{0,3}s email/), fmob: find(/^friend.{0,3}s mobile/)
   };
   const missing = ['start', 'first', 'last', 'type'].filter(k => C[k] < 0);
   if (missing.length) return { error: 'Missing expected columns: ' + missing.join(', ') + '. Is this the Acuity appointment export?' };
@@ -2773,6 +2976,7 @@ function aciBuild(rows) {
     const when = aciParseWhen(cell(r, 'start'));
     const type = cell(r, 'type');
     if (!when || !type) continue;
+    if (C.canceled >= 0 && cell(r, 'canceled')) continue;     // cancelled bookings are never imported
     const key = type + '|' + when.sort;
     if (!byClass.has(key)) byClass.set(key, { key, type, when, end: aciParseWhen(cell(r, 'end')), rows: [] });
     byClass.get(key).rows.push(r);
